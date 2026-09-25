@@ -1,0 +1,216 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+
+import 'models.dart';
+
+// ---------------------------------------------------------------------------
+// C ABI signatures
+// ---------------------------------------------------------------------------
+
+typedef _NativeEventCb = Void Function(Pointer<Utf8>, IntPtr);
+
+typedef _InitC = Int32 Function(IntPtr cb);
+typedef _InitDart = int Function(int cb);
+
+typedef _StartC = Pointer<Utf8> Function(Pointer<Utf8> config);
+typedef _StartDart = Pointer<Utf8> Function(Pointer<Utf8> config);
+
+typedef _StopC = Void Function();
+typedef _StopDart = void Function();
+
+typedef _NoArgJsonC = Pointer<Utf8> Function();
+typedef _NoArgJsonDart = Pointer<Utf8> Function();
+
+typedef _SendC = Pointer<Utf8> Function(Pointer<Utf8> payload);
+typedef _SendDart = Pointer<Utf8> Function(Pointer<Utf8> payload);
+
+typedef _StrArgC = Int32 Function(Pointer<Utf8>);
+typedef _StrArgDart = int Function(Pointer<Utf8>);
+
+typedef _RespondC = Int32 Function(Pointer<Utf8>, Int32);
+typedef _RespondDart = int Function(Pointer<Utf8>, int);
+
+typedef _FreeC = Void Function(Pointer<Utf8>);
+typedef _FreeDart = void Function(Pointer<Utf8>);
+
+const _decoder = JsonDecoder();
+
+class ShuttleCore {
+  final DynamicLibrary _lib;
+
+  late final _InitDart _init = _lib.lookupFunction<_InitC, _InitDart>('shuttle_init');
+  late final _StartDart _start = _lib.lookupFunction<_StartC, _StartDart>('shuttle_start');
+  late final _StopDart _stop = _lib.lookupFunction<_StopC, _StopDart>('shuttle_stop');
+  late final _NoArgJsonDart _getPeers =
+      _lib.lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_peers');
+  late final _NoArgJsonDart _getTransfers =
+      _lib.lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_transfers');
+  late final _SendDart _send = _lib.lookupFunction<_SendC, _SendDart>('shuttle_send');
+  late final _StrArgDart _cancel = _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_cancel');
+  late final _RespondDart _respond =
+      _lib.lookupFunction<_RespondC, _RespondDart>('shuttle_respond');
+  late final _StrArgDart _setDeviceName =
+      _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_device_name');
+  late final _StrArgDart _setConfig =
+      _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_config');
+  late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>('shuttle_string_free');
+
+  NativeCallable<_NativeEventCb>? _callable;
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+
+  ShuttleCore._(this._lib);
+
+  Stream<Map<String, dynamic>> get events => _events.stream;
+
+  static ShuttleCore load() {
+    final core = ShuttleCore._(_open());
+    core._registerCallback();
+    return core;
+  }
+
+  static DynamicLibrary _open() {
+    final candidates = <String>[];
+    if (Platform.isMacOS) {
+      candidates.addAll([
+        '@executable_path/../Frameworks/libshuttle_core.dylib',
+        'libshuttle_core.dylib',
+        'rust/shuttle_core/target/release/libshuttle_core.dylib',
+        'rust/shuttle_core/target/debug/libshuttle_core.dylib',
+      ]);
+    } else if (Platform.isWindows) {
+      candidates.addAll([
+        'shuttle_core.dll',
+        r'rust\shuttle_core\target\release\shuttle_core.dll',
+      ]);
+    } else if (Platform.isAndroid) {
+      candidates.add('libshuttle_core.so');
+    } else if (Platform.isIOS) {
+      candidates.add('libshuttle_core.a');
+    } else {
+      candidates.addAll([
+        'libshuttle_core.so',
+        'rust/shuttle_core/target/release/libshuttle_core.so',
+      ]);
+    }
+
+    final errors = <String>[];
+    for (final path in candidates) {
+      try {
+        return DynamicLibrary.open(path);
+      } catch (e) {
+        errors.add('$path: $e');
+      }
+    }
+    try {
+      return DynamicLibrary.executable();
+    } catch (e) {
+      errors.add('executable: $e');
+    }
+    throw StateError('Unable to load shuttle_core native library:\n${errors.join('\n')}');
+  }
+
+  void _registerCallback() {
+    _callable = NativeCallable<_NativeEventCb>.listener(_onEvent);
+    _init(_callable!.nativeFunction.address);
+  }
+
+  void _onEvent(Pointer<Utf8> ptr, int ctx) {
+    if (ptr == nullptr) return;
+    try {
+      final raw = ptr.toDartString();
+      if (raw.isNotEmpty) {
+        final decoded = _decoder.convert(raw);
+        if (decoded is Map<String, dynamic>) _events.add(decoded);
+      }
+    } catch (_) {
+      // ignore malformed events
+    } finally {
+      // The native side transfers ownership of the string to us.
+      _free(ptr);
+    }
+  }
+
+  Map<String, dynamic>? _takeJson(Pointer<Utf8> res) {
+    if (res == nullptr) return null;
+    final out = res.toDartString();
+    _free(res);
+    final v = _decoder.convert(out);
+    return v is Map<String, dynamic> ? v : null;
+  }
+
+  // ---- public API ----
+
+  Map<String, dynamic> start(CoreConfig config) {
+    final p = jsonEncode(config.toJson()).toNativeUtf8();
+    final res = _start(p);
+    malloc.free(p);
+    return _takeJson(res) ?? {'ok': false, 'error': 'native start failed'};
+  }
+
+  void stop() => _stop();
+
+  List<PeerInfo> getPeers() {
+    final res = _getPeers();
+    final raw = res.toDartString();
+    _free(res);
+    final list = _decoder.convert(raw);
+    if (list is List) {
+      return list.map((e) => PeerInfo.fromJson(e as Map<String, dynamic>)).toList();
+    }
+    return [];
+  }
+
+  List<TransferInfo> getTransfers() {
+    final res = _getTransfers();
+    final raw = res.toDartString();
+    _free(res);
+    final list = _decoder.convert(raw);
+    if (list is List) {
+      return list.map((e) => TransferInfo.fromJson(e as Map<String, dynamic>)).toList();
+    }
+    return [];
+  }
+
+  String? send(String targetId, List<String> files) {
+    final payload = jsonEncode({'targetId': targetId, 'files': files});
+    final p = payload.toNativeUtf8();
+    final res = _send(p);
+    malloc.free(p);
+    final map = _takeJson(res);
+    if (map != null && map['ok'] == true) return map['transferId'] as String?;
+    return null;
+  }
+
+  void cancel(String transferId) {
+    final p = transferId.toNativeUtf8();
+    _cancel(p);
+    malloc.free(p);
+  }
+
+  void respond(String transferId, bool accept) {
+    final p = transferId.toNativeUtf8();
+    _respond(p, accept ? 1 : 0);
+    malloc.free(p);
+  }
+
+  void setDeviceName(String name) {
+    final p = name.toNativeUtf8();
+    _setDeviceName(p);
+    malloc.free(p);
+  }
+
+  void setConfig(CoreConfig config) {
+    final p = jsonEncode(config.toJson()).toNativeUtf8();
+    _setConfig(p);
+    malloc.free(p);
+  }
+
+  void dispose() {
+    _callable?.close();
+    _events.close();
+  }
+}

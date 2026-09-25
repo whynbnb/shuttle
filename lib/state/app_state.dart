@@ -1,0 +1,184 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../bridge/models.dart';
+import '../bridge/shuttle_core.dart';
+
+class AppState extends ChangeNotifier {
+  ShuttleCore? _core;
+  StreamSubscription<Map<String, dynamic>>? _sub;
+
+  final List<PeerInfo> peers = [];
+  final List<TransferInfo> transfers = [];
+  final List<LogEntry> logs = [];
+  IncomingRequest? incoming;
+
+  String deviceId = '';
+  bool running = false;
+  bool ready = false;
+  String? fatalError;
+
+  String deviceName = '';
+  String downloadDir = '';
+  bool autoAccept = true;
+  int maxConnections = 8;
+  int tcpPort = 53319;
+  int discoveryPort = 53318;
+
+  String _dataDir = '';
+
+  List<PeerInfo> get onlinePeers => peers.where((p) => p.online).toList();
+
+  Future<void> boot() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final support = await getApplicationSupportDirectory();
+      final home = Platform.environment['HOME'] ?? Directory.current.path;
+
+      deviceName = prefs.getString('deviceName')?.trim().isNotEmpty == true
+          ? prefs.getString('deviceName')!
+          : _defaultName();
+      downloadDir = prefs.getString('downloadDir') ?? '$home/Downloads';
+      autoAccept = prefs.getBool('autoAccept') ?? true;
+      maxConnections = prefs.getInt('maxConnections') ?? 8;
+      _dataDir = '${support.path}/shuttle';
+
+      _core = ShuttleCore.load();
+      _sub = _core!.events.listen(_onEvent);
+
+      final res = _core!.start(_buildConfig());
+      if (res['ok'] != true) {
+        fatalError = res['error']?.toString() ?? 'failed to start core';
+      } else {
+        deviceId = res['deviceId']?.toString() ?? '';
+        running = true;
+        peers
+          ..clear()
+          ..addAll(_core!.getPeers());
+        transfers
+          ..clear()
+          ..addAll(_core!.getTransfers());
+      }
+    } catch (e) {
+      fatalError = e.toString();
+    }
+    ready = true;
+    notifyListeners();
+  }
+
+  CoreConfig _buildConfig() => CoreConfig(
+        deviceName: deviceName,
+        downloadDir: downloadDir,
+        tcpPort: tcpPort,
+        discoveryPort: discoveryPort,
+        autoAccept: autoAccept,
+        maxConnections: maxConnections,
+        dataDir: _dataDir,
+        platform: _platformId(),
+      );
+
+  String _platformId() {
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isWindows) return 'windows';
+    if (Platform.isLinux) return 'linux';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isAndroid) return 'android';
+    return 'unknown';
+  }
+
+  String _defaultName() {
+    try {
+      final h = Platform.localHostname.trim();
+      return h.isEmpty ? 'Shuttle Device' : h;
+    } catch (_) {
+      return 'Shuttle Device';
+    }
+  }
+
+  void _onEvent(Map<String, dynamic> ev) {
+    switch (ev['type']) {
+      case 'peers':
+        peers
+          ..clear()
+          ..addAll(((ev['peers'] as List?) ?? [])
+              .map((e) => PeerInfo.fromJson(e as Map<String, dynamic>)));
+        break;
+      case 'transfer':
+        final t = TransferInfo.fromJson(ev['transfer'] as Map<String, dynamic>);
+        final i = transfers.indexWhere((x) => x.id == t.id);
+        if (i >= 0) {
+          transfers[i] = t;
+        } else {
+          transfers.insert(0, t);
+        }
+        transfers.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+        break;
+      case 'incoming':
+        incoming = IncomingRequest(
+          transferId: ev['transfer_id'] as String? ?? '',
+          from: PeerInfo.fromJson(ev['from'] as Map<String, dynamic>),
+          files: ((ev['files'] as List?) ?? [])
+              .map((e) => TransferFileInfo.fromJson(e as Map<String, dynamic>))
+              .toList(),
+          totalBytes: (ev['total_bytes'] as num?)?.toInt() ?? 0,
+        );
+        break;
+      case 'log':
+        logs.insert(0, LogEntry(ev['level'] as String? ?? 'info', ev['message'] as String? ?? ''));
+        if (logs.length > 200) logs.removeRange(200, logs.length);
+        break;
+    }
+    notifyListeners();
+  }
+
+  void sendFiles(String targetId, List<String> paths) {
+    if (paths.isEmpty) return;
+    final id = _core?.send(targetId, paths);
+    if (id == null) {
+      logs.insert(0, LogEntry('error', 'Failed to start transfer to $targetId'));
+      notifyListeners();
+    }
+  }
+
+  void cancel(String transferId) => _core?.cancel(transferId);
+
+  void respondIncoming(bool accept) {
+    final req = incoming;
+    if (req == null) return;
+    _core?.respond(req.transferId, accept);
+    incoming = null;
+    notifyListeners();
+  }
+
+  Future<void> saveSettings({
+    String? name,
+    String? dir,
+    bool? accept,
+    int? connections,
+  }) async {
+    if (name != null && name.trim().isNotEmpty) deviceName = name.trim();
+    if (dir != null && dir.trim().isNotEmpty) downloadDir = dir.trim();
+    if (accept != null) autoAccept = accept;
+    if (connections != null) maxConnections = connections;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('deviceName', deviceName);
+    await prefs.setString('downloadDir', downloadDir);
+    await prefs.setBool('autoAccept', autoAccept);
+    await prefs.setInt('maxConnections', maxConnections);
+
+    _core?.setConfig(_buildConfig());
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _core?.dispose();
+    super.dispose();
+  }
+}

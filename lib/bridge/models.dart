@@ -1,0 +1,197 @@
+class PeerInfo {
+  final String id;
+  final String name;
+  final String platform;
+  final int tcpPort;
+  final List<String> addresses;
+  final int lastSeen;
+  final bool online;
+
+  PeerInfo({
+    required this.id,
+    required this.name,
+    required this.platform,
+    required this.tcpPort,
+    required this.addresses,
+    required this.lastSeen,
+    required this.online,
+  });
+
+  factory PeerInfo.fromJson(Map<String, dynamic> j) => PeerInfo(
+        id: j['id'] as String? ?? '',
+        name: j['name'] as String? ?? 'Unknown',
+        platform: j['platform'] as String? ?? '',
+        tcpPort: (j['tcp_port'] as num?)?.toInt() ?? 0,
+        addresses: (j['addresses'] as List?)?.map((e) => e.toString()).toList() ?? [],
+        lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
+        online: j['online'] as bool? ?? false,
+      );
+}
+
+class TransferFileInfo {
+  final int id;
+  final String name;
+  final int size;
+  final int done;
+  final String path;
+  final String status;
+
+  TransferFileInfo({
+    required this.id,
+    required this.name,
+    required this.size,
+    required this.done,
+    required this.path,
+    required this.status,
+  });
+
+  factory TransferFileInfo.fromJson(Map<String, dynamic> j) => TransferFileInfo(
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        name: j['name'] as String? ?? '',
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        done: (j['done'] as num?)?.toInt() ?? 0,
+        path: j['path'] as String? ?? '',
+        status: j['status'] as String? ?? '',
+      );
+}
+
+class TransferInfo {
+  final String id;
+  final String direction;
+  final String peerId;
+  final String peerName;
+  final String status;
+  final int totalBytes;
+  final int doneBytes;
+  final int speed;
+  final List<TransferFileInfo> files;
+  final String? error;
+  final int startedAt;
+  final int finishedAt;
+
+  TransferInfo({
+    required this.id,
+    required this.direction,
+    required this.peerId,
+    required this.peerName,
+    required this.status,
+    required this.totalBytes,
+    required this.doneBytes,
+    required this.speed,
+    required this.files,
+    required this.error,
+    required this.startedAt,
+    required this.finishedAt,
+  });
+
+  bool get isSend => direction == 'send';
+  bool get isActive => status == 'active' || status == 'pending';
+  bool get isDone => status == 'done';
+  bool get isError => status == 'error' || status == 'cancelled';
+  double get progress => totalBytes <= 0 ? 0 : (doneBytes / totalBytes).clamp(0, 1).toDouble();
+
+  factory TransferInfo.fromJson(Map<String, dynamic> j) => TransferInfo(
+        id: j['id'] as String? ?? '',
+        direction: j['direction'] as String? ?? 'send',
+        peerId: j['peer_id'] as String? ?? '',
+        peerName: j['peer_name'] as String? ?? '',
+        status: j['status'] as String? ?? 'pending',
+        totalBytes: (j['total_bytes'] as num?)?.toInt() ?? 0,
+        doneBytes: (j['done_bytes'] as num?)?.toInt() ?? 0,
+        speed: (j['speed'] as num?)?.toInt() ?? 0,
+        files: (j['files'] as List?)
+                ?.map((e) => TransferFileInfo.fromJson(e as Map<String, dynamic>))
+                .toList() ??
+            [],
+        error: j['error'] as String?,
+        startedAt: (j['started_at'] as num?)?.toInt() ?? 0,
+        finishedAt: (j['finished_at'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class IncomingRequest {
+  final String transferId;
+  final PeerInfo from;
+  final List<TransferFileInfo> files;
+  final int totalBytes;
+
+  IncomingRequest({
+    required this.transferId,
+    required this.from,
+    required this.files,
+    required this.totalBytes,
+  });
+}
+
+class LogEntry {
+  final String level;
+  final String message;
+  final DateTime at;
+
+  LogEntry(this.level, this.message) : at = DateTime.now();
+}
+
+class CoreConfig {
+  final String deviceName;
+  final String downloadDir;
+  final int tcpPort;
+  final int discoveryPort;
+  final bool autoAccept;
+  final int maxConnections;
+  final String dataDir;
+  final String platform;
+
+  CoreConfig({
+    required this.deviceName,
+    required this.downloadDir,
+    this.tcpPort = 53319,
+    this.discoveryPort = 53318,
+    this.autoAccept = true,
+    this.maxConnections = 8,
+    required this.dataDir,
+    required this.platform,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'device_name': deviceName,
+        'download_dir': downloadDir,
+        'tcp_port': tcpPort,
+        'discovery_port': discoveryPort,
+        'auto_accept': autoAccept,
+        'max_connections': maxConnections,
+        'data_dir': dataDir,
+        'platform': platform,
+      };
+}
+
+String formatBytes(num? bytes, {int decimals = 1}) {
+  final b = (bytes ?? 0).toDouble();
+  if (b <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var i = 0;
+  var v = b;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(i == 0 ? 0 : decimals)} ${units[i]}';
+}
+
+String formatSpeed(int bytesPerSec) => '${formatBytes(bytesPerSec)}/s';
+
+String platformLabel(String platform) {
+  switch (platform.toLowerCase()) {
+    case 'macos':
+      return 'macOS';
+    case 'ios':
+      return 'iOS';
+    case 'android':
+      return 'Android';
+    case 'windows':
+      return 'Windows';
+    case 'linux':
+      return 'Linux';
+    default:
+      return platform.isEmpty ? 'Device' : platform;
+  }
+}

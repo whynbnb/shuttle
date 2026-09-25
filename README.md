@@ -1,0 +1,94 @@
+# Shuttle · 齐达
+
+A distributed, peer-to-peer file transfer tool in the spirit of LocalSend — but
+with a **Rust networking core** instead of Dart's built-in networking. Flutter is
+only the UI; every packet, socket and byte of I/O lives in `rust/shuttle_core`.
+
+The goal is to fix the two things that hurt LocalSend in practice:
+
+1. **Slow / one-sided discovery** — "A sees B, but B cannot see A".
+2. **Slow transfers** on fast LANs.
+
+## How the hard problems are solved
+
+### Discovery that is genuinely bidirectional
+
+`rust/shuttle_core/src/discovery.rs`
+
+* Enumerates **every** non-loopback interface (IPv4 + IPv6) via `getifaddrs(3)`
+  and, on each one, sends an announce to:
+  * the multicast group `224.0.0.167` (IPv4) / `ff02::167` (IPv6),
+  * the subnet broadcast address of that interface,
+  * the limited broadcast `255.255.255.255`.
+* Announces aggressively for the first ~15 s, then every 5 s.
+* **Unicast reply guarantee:** whenever an unsolicited announce/probe arrives, the
+  receiver answers with a *direct unicast* announce back at the sender. So as long
+  as traffic flows in **either** direction — even if multicast/broadcast is
+  filtered one way (the classic LocalSend symptom) — both peers learn about each
+  other.
+* **Incoming TCP also registers the peer**, so a successful connection alone is
+  enough to populate both device lists.
+* **Remembered peers** are persisted to `peers.json` and unicast-probed on
+  startup (each on its *own* discovery port), so relaunches reconnect instantly.
+
+### Fast transfers
+
+`rust/shuttle_core/src/server.rs`, `sender.rs`
+
+* A raw binary TCP protocol with length-prefixed frames — no HTTP, no JSON/base64
+  payloads.
+* Files are split into 4 MiB chunks and streamed over up to **N parallel TCP
+  connections** (default 8) with `TCP_NODELAY`, giving throughput that scales with
+  network capacity instead of a single serial stream.
+* Each chunk carries a fast 128-bit fingerprint and is acknowledged, so a corrupt
+  chunk is retried instead of failing the whole transfer.
+* **Resume:** received chunks are recorded in a bitmap keyed by a content-derived
+  session id; an interrupted transfer continues where it left off.
+* **Dedup:** files already present (matching a quick size+head+tail fingerprint)
+  are skipped entirely.
+
+## Layout
+
+```
+rust/shuttle_core/        Rust networking core (cdylib/staticlib), C ABI in src/lib.rs
+  src/discovery.rs        interface enumeration + multicast/broadcast + unicast replies
+  src/server.rs           TCP receiver, parallel chunk writer, resume
+  src/sender.rs           TCP sender, work-stealing chunk scheduler
+  src/state.rs            shared state + async event stream to Dart
+  src/hash.rs             streaming 128-bit fingerprint
+lib/bridge/               Dart FFI bindings + models
+lib/state/, lib/ui/       Flutter app (custom UI)
+scripts/build_rust.sh     builds the core and stages the dylib
+tool/e2e.dart             end-to-end two-core discovery + transfer test
+```
+
+## Build & run (macOS)
+
+Requires Flutter, Xcode and a Rust toolchain. The Xcode target runs
+`scripts/build_rust.sh` automatically before every build.
+
+```bash
+flutter pub get
+flutter run -d macos          # builds Rust + bundles libshuttle_core.dylib
+```
+
+If your Cargo registry needs the network, run the build script once with
+`CARGO_NET_OFFLINE=false`.
+
+## End-to-end test
+
+Spins up two independent cores on separate ports, discovers them, and verifies a
+10 MB multi-chunk transfer plus a nested folder transfer byte-for-byte:
+
+```bash
+bash scripts/build_rust.sh
+dart run tool/e2e.dart
+```
+
+## Notes on the C ABI
+
+`lib.rs` exposes a small C surface (`shuttle_init`, `shuttle_start`,
+`shuttle_send`, `shuttle_get_peers`, `shuttle_cancel`, `shuttle_respond`, …).
+Events are pushed to Dart through a `NativeCallable.listener` callback; the Rust
+side hands ownership of each JSON string to Dart, which frees it via
+`shuttle_string_free`.

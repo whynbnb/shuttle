@@ -1,0 +1,55 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:shuttle/bridge/models.dart';
+import 'package:shuttle/bridge/shuttle_core.dart';
+
+/// Receiver side of the end-to-end test. Started by tool/e2e.dart.
+Future<void> main(List<String> args) async {
+  final dir = args[0];
+  final tcp = int.parse(args[1]);
+  final disc = int.parse(args[2]);
+  final dl = Directory('$dir/dl')..createSync(recursive: true);
+
+  final core = ShuttleCore.load();
+  final logFile = File('$dir/log.txt');
+  void log(String s) {
+    logFile.writeAsStringSync('$s\n', mode: FileMode.append, flush: true);
+  }
+
+  log('worker boot pid=$pid');
+  Timer.periodic(const Duration(seconds: 1), (_) => log('heartbeat'));
+
+  core.events.listen((e) {
+    log('event ${e['type']}');
+    if (e['type'] != 'peers') {
+      log('  detail ${e['message'] ?? e['transfer']?['status'] ?? ''}');
+    }
+    if (e['type'] == 'log') {
+      stdout.writeln('receiver log: ${e['message']}');
+    }
+    if (e['type'] == 'transfer') {
+      final t = e['transfer'] as Map<String, dynamic>;
+      if (t['direction'] == 'receive' &&
+          (t['status'] == 'done' || t['status'] == 'error')) {
+        File('$dir/status.txt')
+            .writeAsStringSync('${t['status']}|${t['error'] ?? ''}');
+        stdout.writeln('receiver transfer ${t['status']}');
+      }
+    }
+  });
+
+  final res = core.start(CoreConfig(
+    deviceName: 'E2E-Receiver',
+    downloadDir: dl.path,
+    tcpPort: tcp,
+    discoveryPort: disc,
+    dataDir: dir,
+    platform: 'linux',
+  ));
+  File('$dir/id.txt').writeAsStringSync(res['deviceId']?.toString() ?? '');
+  stdout.writeln('receiver started id=${res['deviceId']}');
+
+  await Future.delayed(const Duration(seconds: 90));
+  exit(0);
+}

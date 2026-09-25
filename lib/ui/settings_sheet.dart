@@ -1,0 +1,138 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../state/app_state.dart';
+import '../theme.dart';
+
+Future<void> showSettingsSheet(BuildContext context, AppState state) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _SettingsSheet(state: state),
+  );
+}
+
+class _SettingsSheet extends StatefulWidget {
+  final AppState state;
+  const _SettingsSheet({required this.state});
+
+  @override
+  State<_SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends State<_SettingsSheet> {
+  late final TextEditingController _name = TextEditingController(text: widget.state.deviceName);
+  late String _dir = widget.state.downloadDir;
+  late bool _autoAccept = widget.state.autoAccept;
+  late double _connections = widget.state.maxConnections.toDouble();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 4,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Settings', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(
+            'This device · ${widget.state.deviceId.split('-').first.toUpperCase()}',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: _name,
+            decoration: const InputDecoration(
+              labelText: 'Device name',
+              prefixIcon: Icon(Icons.badge_outlined),
+            ),
+          ),
+          const SizedBox(height: 14),
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () async {
+              final d = await FilePicker.getDirectoryPath();
+              if (d != null && d.isNotEmpty) setState(() => _dir = d);
+            },
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Download folder',
+                prefixIcon: Icon(Icons.download_outlined),
+                suffixIcon: Icon(Icons.folder_open_rounded),
+              ),
+              child: Text(_dir, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _autoAccept,
+            activeTrackColor: ShuttleColors.accent,
+            onChanged: (v) => setState(() => _autoAccept = v),
+            title: const Text('Auto-accept incoming files'),
+            subtitle: const Text('Skip the confirmation prompt'),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(Icons.hub_outlined, size: 20),
+              const SizedBox(width: 12),
+              const Text('Parallel connections'),
+              const Spacer(),
+              Text(
+                _connections.round().toString(),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: ShuttleColors.seed,
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: _connections,
+            min: 1,
+            max: 16,
+            divisions: 15,
+            activeColor: ShuttleColors.seed,
+            label: _connections.round().toString(),
+            onChanged: (v) => setState(() => _connections = v),
+          ),
+          Text(
+            'More connections can saturate fast networks; 8 is a good default.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () async {
+                await widget.state.saveSettings(
+                  name: _name.text,
+                  dir: _dir,
+                  accept: _autoAccept,
+                  connections: _connections.round(),
+                );
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('Save'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
