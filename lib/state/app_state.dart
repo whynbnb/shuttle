@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -30,8 +31,24 @@ class AppState extends ChangeNotifier {
   int discoveryPort = 53318;
 
   String _dataDir = '';
+  String _localeCode = 'system';
 
   String get platform => _platformId();
+
+  /// 'system' | 'zh' | 'en'
+  String get localeCode => _localeCode;
+
+  /// null means "follow the system locale".
+  Locale? get locale {
+    switch (_localeCode) {
+      case 'zh':
+        return const Locale('zh');
+      case 'en':
+        return const Locale('en');
+      default:
+        return null;
+    }
+  }
 
   List<PeerInfo> get onlinePeers => peers.where((p) => p.online).toList();
 
@@ -47,6 +64,7 @@ class AppState extends ChangeNotifier {
       downloadDir = prefs.getString('downloadDir') ?? '$home/Downloads';
       autoAccept = prefs.getBool('autoAccept') ?? true;
       maxConnections = prefs.getInt('maxConnections') ?? 8;
+      _localeCode = prefs.getString('locale') ?? 'system';
       _dataDir = '${support.path}/shuttle';
 
       _core = ShuttleCore.load();
@@ -174,6 +192,13 @@ class AppState extends ChangeNotifier {
     await prefs.setInt('maxConnections', maxConnections);
 
     _core?.setConfig(_buildConfig());
+    notifyListeners();
+  }
+
+  Future<void> setLocale(String code) async {
+    _localeCode = code;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('locale', code);
     notifyListeners();
   }
 

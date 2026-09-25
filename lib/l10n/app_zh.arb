@@ -1,0 +1,51 @@
+{
+  "@@locale": "zh",
+
+  "settings": "设置",
+  "thisDevice": "本机",
+  "deviceName": "设备名称",
+  "downloadFolder": "下载目录",
+  "autoAccept": "自动接收文件",
+  "autoAcceptSubtitle": "跳过接收确认",
+  "parallelConnections": "并行连接数",
+  "parallelConnectionsHint": "连接数越大越能跑满高速网络，默认 8。",
+  "save": "保存",
+  "language": "语言",
+  "languageSystem": "跟随系统",
+  "languageChinese": "中文",
+  "languageEnglish": "English",
+
+  "nearbyDevices": "附近设备",
+  "scanningLan": "正在搜索局域网设备…",
+  "searchingDevices": "正在搜索设备…",
+  "onlineCount": "在线 {count} 台",
+  "offline": "离线",
+  "sendFiles": "发送文件",
+  "sendFolder": "发送文件夹",
+
+  "transfers": "传输记录",
+  "noTransfers": "暂无传输",
+  "completedSize": "已完成 · {size}",
+  "progressLine": "{done} / {total} · {speed}",
+  "transferFailed": "传输失败",
+  "sentTo": "发送至 {name}",
+  "receivedFrom": "接收自 {name}",
+  "cancel": "取消",
+  "openFolder": "打开所在文件夹",
+  "filesCount": "{count} 个文件",
+
+  "incomingTitle": "来自 {name} 的文件",
+  "incomingSummary": "{count} 个文件 · {size}",
+  "decline": "拒绝",
+  "accept": "接收",
+
+  "coreStartFailed": "核心启动失败",
+  "dropToSend": "松开以发送文件",
+  "settingsTooltip": "设置",
+
+  "sendingItems": "正在向 {name} 发送 {count} 项",
+  "sendingFolder": "正在向 {name} 发送文件夹「{folder}」",
+  "sendingTo": "正在向 {name} 发送",
+  "noOnlineDevices": "没有在线设备可发送",
+  "sendItemsTo": "发送 {count} 项到…"
+}

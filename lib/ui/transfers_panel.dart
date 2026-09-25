@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../bridge/models.dart';
+import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 
 class TransfersPanel extends StatelessWidget {
@@ -13,6 +14,7 @@ class TransfersPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final transfers = state.transfers;
 
     return Column(
@@ -22,7 +24,7 @@ class TransfersPanel extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 12),
           child: Row(
             children: [
-              Text('传输记录', style: theme.textTheme.titleMedium),
+              Text(l10n.transfers, style: theme.textTheme.titleMedium),
               if (transfers.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 Container(
@@ -45,7 +47,7 @@ class TransfersPanel extends StatelessWidget {
           ),
         ),
         if (transfers.isEmpty)
-          const _EmptyTransfers()
+          _EmptyTransfers(text: l10n.noTransfers)
         else
           for (final t in transfers) _TransferCard(state: state, transfer: t),
       ],
@@ -54,7 +56,8 @@ class TransfersPanel extends StatelessWidget {
 }
 
 class _EmptyTransfers extends StatelessWidget {
-  const _EmptyTransfers();
+  final String text;
+  const _EmptyTransfers({required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +75,7 @@ class _EmptyTransfers extends StatelessWidget {
               Icon(Icons.inbox_outlined, size: 26, color: theme.colorScheme.onSurfaceVariant),
               const SizedBox(height: 12),
               Text(
-                '暂无传输',
+                text,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -94,16 +97,20 @@ class _TransferCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final l10n = AppLocalizations.of(context);
     final sending = transfer.isSend;
 
     final String subtitle;
     if (transfer.isError) {
-      subtitle = transfer.error ?? '传输失败';
+      subtitle = transfer.error ?? l10n.transferFailed;
     } else if (transfer.isDone) {
-      subtitle = '已完成 · ${formatBytes(transfer.totalBytes)}';
+      subtitle = l10n.completedSize(formatBytes(transfer.totalBytes));
     } else {
-      subtitle =
-          '${formatBytes(transfer.doneBytes)} / ${formatBytes(transfer.totalBytes)} · ${formatSpeed(transfer.speed)}';
+      subtitle = l10n.progressLine(
+        formatBytes(transfer.doneBytes),
+        formatBytes(transfer.totalBytes),
+        formatSpeed(transfer.speed),
+      );
     }
 
     return Card(
@@ -136,7 +143,7 @@ class _TransferCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${sending ? '发送至' : '接收自'} ${transfer.peerName}',
+                        sending ? l10n.sentTo(transfer.peerName) : l10n.receivedFrom(transfer.peerName),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyLarge,
@@ -155,13 +162,13 @@ class _TransferCard extends StatelessWidget {
                 ),
                 if (transfer.isActive)
                   IconButton(
-                    tooltip: '取消',
+                    tooltip: l10n.cancel,
                     onPressed: () => state.cancel(transfer.id),
                     icon: const Icon(Icons.close, size: 20),
                   )
                 else if (transfer.isDone && !sending)
                   IconButton(
-                    tooltip: '打开所在文件夹',
+                    tooltip: l10n.openFolder,
                     onPressed: () => _openFolder(context, transfer),
                     icon: const Icon(Icons.folder_open_outlined, size: 20),
                   )
@@ -189,7 +196,7 @@ class _TransferCard extends StatelessWidget {
                     ),
                     const Spacer(),
                     Text(
-                      '${transfer.files.length} 个文件',
+                      l10n.filesCount(transfer.files.length),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),

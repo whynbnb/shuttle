@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/models.dart';
+import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import 'actions.dart';
 import 'brand.dart';
@@ -52,8 +53,9 @@ class _HomePageState extends State<HomePage> {
       barrierDismissible: false,
       builder: (ctx) {
         final theme = Theme.of(ctx);
+        final l10n = AppLocalizations.of(ctx);
         return AlertDialog(
-          title: Text('来自 ${req.from.name} 的文件'),
+          title: Text(l10n.incomingTitle(req.from.name)),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -61,7 +63,7 @@ class _HomePageState extends State<HomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${req.files.length} 个文件 · ${formatBytes(req.totalBytes)}',
+                  l10n.incomingSummary(req.files.length, formatBytes(req.totalBytes)),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -90,11 +92,11 @@ class _HomePageState extends State<HomePage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('拒绝'),
+              child: Text(l10n.decline),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('接收'),
+              child: Text(l10n.accept),
             ),
           ],
         );
@@ -125,7 +127,7 @@ class _HomePageState extends State<HomePage> {
         ),
         actions: [
           IconButton(
-            tooltip: '设置',
+            tooltip: AppLocalizations.of(context).settingsTooltip,
             onPressed: () => showSettingsSheet(context, state),
             icon: const Icon(Icons.settings_outlined),
           ),
@@ -210,14 +212,14 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(color: scheme.primary),
             ),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.file_download_outlined),
-                  SizedBox(width: 12),
-                  Text('松开以发送文件'),
+                  const Icon(Icons.file_download_outlined),
+                  const SizedBox(width: 12),
+                  Text(AppLocalizations.of(context).dropToSend),
                 ],
               ),
             ),
@@ -269,7 +271,7 @@ class _StatusCard extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      _Pill(text: '本机'),
+                      _Pill(text: AppLocalizations.of(context).thisDevice),
                       _Pill(text: platformLabel(state.platform)),
                     ],
                   ),
@@ -292,6 +294,7 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     final searching = online == 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -316,7 +319,7 @@ class _StatusPill extends StatelessWidget {
             ),
           const SizedBox(width: 8),
           Text(
-            searching ? '正在搜索设备…' : '在线 $online 台',
+            searching ? l10n.searchingDevices : l10n.onlineCount(online),
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ],
@@ -382,16 +385,17 @@ class _DevicesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final peers = state.peers;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SectionHeader(title: '附近设备', count: peers.length),
+        _SectionHeader(title: l10n.nearbyDevices, count: peers.length),
         const SizedBox(height: 12),
         if (peers.isEmpty)
-          const _EmptyCard(
+          _EmptyCard(
             icon: Icons.wifi_tethering_outlined,
-            text: '正在搜索局域网设备…',
+            text: l10n.scanningLan,
             spinner: true,
           )
         else
@@ -470,7 +474,7 @@ class _FatalError extends StatelessWidget {
           children: [
             Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
             const SizedBox(height: 16),
-            Text('核心启动失败', style: theme.textTheme.titleLarge),
+            Text(AppLocalizations.of(context).coreStartFailed, style: theme.textTheme.titleLarge),
             const SizedBox(height: 10),
             SelectableText(
               message,

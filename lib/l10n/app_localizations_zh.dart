@@ -1,0 +1,161 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Chinese (`zh`).
+class AppLocalizationsZh extends AppLocalizations {
+  AppLocalizationsZh([String locale = 'zh']) : super(locale);
+
+  @override
+  String get settings => '设置';
+
+  @override
+  String get thisDevice => '本机';
+
+  @override
+  String get deviceName => '设备名称';
+
+  @override
+  String get downloadFolder => '下载目录';
+
+  @override
+  String get autoAccept => '自动接收文件';
+
+  @override
+  String get autoAcceptSubtitle => '跳过接收确认';
+
+  @override
+  String get parallelConnections => '并行连接数';
+
+  @override
+  String get parallelConnectionsHint => '连接数越大越能跑满高速网络，默认 8。';
+
+  @override
+  String get save => '保存';
+
+  @override
+  String get language => '语言';
+
+  @override
+  String get languageSystem => '跟随系统';
+
+  @override
+  String get languageChinese => '中文';
+
+  @override
+  String get languageEnglish => 'English';
+
+  @override
+  String get nearbyDevices => '附近设备';
+
+  @override
+  String get scanningLan => '正在搜索局域网设备…';
+
+  @override
+  String get searchingDevices => '正在搜索设备…';
+
+  @override
+  String onlineCount(int count) {
+    return '在线 $count 台';
+  }
+
+  @override
+  String get offline => '离线';
+
+  @override
+  String get sendFiles => '发送文件';
+
+  @override
+  String get sendFolder => '发送文件夹';
+
+  @override
+  String get transfers => '传输记录';
+
+  @override
+  String get noTransfers => '暂无传输';
+
+  @override
+  String completedSize(String size) {
+    return '已完成 · $size';
+  }
+
+  @override
+  String progressLine(String done, String total, String speed) {
+    return '$done / $total · $speed';
+  }
+
+  @override
+  String get transferFailed => '传输失败';
+
+  @override
+  String sentTo(String name) {
+    return '发送至 $name';
+  }
+
+  @override
+  String receivedFrom(String name) {
+    return '接收自 $name';
+  }
+
+  @override
+  String get cancel => '取消';
+
+  @override
+  String get openFolder => '打开所在文件夹';
+
+  @override
+  String filesCount(int count) {
+    return '$count 个文件';
+  }
+
+  @override
+  String incomingTitle(String name) {
+    return '来自 $name 的文件';
+  }
+
+  @override
+  String incomingSummary(int count, String size) {
+    return '$count 个文件 · $size';
+  }
+
+  @override
+  String get decline => '拒绝';
+
+  @override
+  String get accept => '接收';
+
+  @override
+  String get coreStartFailed => '核心启动失败';
+
+  @override
+  String get dropToSend => '松开以发送文件';
+
+  @override
+  String get settingsTooltip => '设置';
+
+  @override
+  String sendingItems(int count, String name) {
+    return '正在向 $name 发送 $count 项';
+  }
+
+  @override
+  String sendingFolder(String folder, String name) {
+    return '正在向 $name 发送文件夹「$folder」';
+  }
+
+  @override
+  String sendingTo(String name) {
+    return '正在向 $name 发送';
+  }
+
+  @override
+  String get noOnlineDevices => '没有在线设备可发送';
+
+  @override
+  String sendItemsTo(int count) {
+    return '发送 $count 项到…';
+  }
+}

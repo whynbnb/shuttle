@@ -1,0 +1,84 @@
+{
+  "@@locale": "en",
+
+  "settings": "Settings",
+  "thisDevice": "This device",
+  "deviceName": "Device name",
+  "downloadFolder": "Download folder",
+  "autoAccept": "Auto-accept incoming files",
+  "autoAcceptSubtitle": "Skip the confirmation prompt",
+  "parallelConnections": "Parallel connections",
+  "parallelConnectionsHint": "More connections can saturate fast networks; 8 is a good default.",
+  "save": "Save",
+  "language": "Language",
+  "languageSystem": "System",
+  "languageChinese": "中文",
+  "languageEnglish": "English",
+
+  "nearbyDevices": "Nearby devices",
+  "scanningLan": "Scanning the local network…",
+  "searchingDevices": "Searching for devices…",
+  "onlineCount": "{count} online",
+  "@onlineCount": { "placeholders": { "count": { "type": "int" } } },
+  "offline": "Offline",
+  "sendFiles": "Send files",
+  "sendFolder": "Send a folder",
+
+  "transfers": "Transfers",
+  "noTransfers": "No transfers yet",
+  "completedSize": "Completed · {size}",
+  "@completedSize": { "placeholders": { "size": { "type": "String" } } },
+  "progressLine": "{done} / {total} · {speed}",
+  "@progressLine": {
+    "placeholders": {
+      "done": { "type": "String" },
+      "total": { "type": "String" },
+      "speed": { "type": "String" }
+    }
+  },
+  "transferFailed": "Transfer failed",
+  "sentTo": "To {name}",
+  "@sentTo": { "placeholders": { "name": { "type": "String" } } },
+  "receivedFrom": "From {name}",
+  "@receivedFrom": { "placeholders": { "name": { "type": "String" } } },
+  "cancel": "Cancel",
+  "openFolder": "Show in folder",
+  "filesCount": "{count} files",
+  "@filesCount": { "placeholders": { "count": { "type": "int" } } },
+
+  "incomingTitle": "Files from {name}",
+  "@incomingTitle": { "placeholders": { "name": { "type": "String" } } },
+  "incomingSummary": "{count} files · {size}",
+  "@incomingSummary": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "decline": "Decline",
+  "accept": "Accept",
+
+  "coreStartFailed": "Core failed to start",
+  "dropToSend": "Drop to send",
+  "settingsTooltip": "Settings",
+
+  "sendingItems": "Sending {count} item(s) to {name}",
+  "@sendingItems": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "name": { "type": "String" }
+    }
+  },
+  "sendingFolder": "Sending folder \"{folder}\" to {name}",
+  "@sendingFolder": {
+    "placeholders": {
+      "folder": { "type": "String" },
+      "name": { "type": "String" }
+    }
+  },
+  "sendingTo": "Sending to {name}",
+  "@sendingTo": { "placeholders": { "name": { "type": "String" } } },
+  "noOnlineDevices": "No online devices to send to",
+  "sendItemsTo": "Send {count} item(s) to…",
+  "@sendItemsTo": { "placeholders": { "count": { "type": "int" } } }
+}

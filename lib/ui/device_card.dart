@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge/models.dart';
 import '../state/app_state.dart';
+import '../l10n/app_localizations.dart';
 import 'actions.dart';
 
 class DeviceCard extends StatelessWidget {
@@ -13,6 +14,7 @@ class DeviceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final l10n = AppLocalizations.of(context);
     final online = peer.online;
 
     return Card(
@@ -50,7 +52,7 @@ class DeviceCard extends StatelessWidget {
                       Text(
                         online
                             ? '${platformLabel(peer.platform)} · ${peer.addresses.isNotEmpty ? peer.addresses.first : ''}'
-                            : '离线',
+                            : l10n.offline,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -74,12 +76,12 @@ class DeviceCard extends StatelessWidget {
                   child: FilledButton.tonalIcon(
                     onPressed: online ? () => pickAndSend(context, state, peer) : null,
                     icon: const Icon(Icons.upload_file_outlined, size: 18),
-                    label: const Text('发送文件'),
+                    label: Text(l10n.sendFiles),
                   ),
                 ),
                 const SizedBox(width: 8),
                 IconButton.outlined(
-                  tooltip: '发送文件夹',
+                  tooltip: l10n.sendFolder,
                   onPressed: online ? () => pickFolderAndSend(context, state, peer) : null,
                   icon: const Icon(Icons.folder_outlined, size: 20),
                 ),

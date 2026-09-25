@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../bridge/models.dart';
+import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 
 Future<void> pickAndSend(BuildContext context, AppState state, PeerInfo peer) async {
@@ -10,7 +11,7 @@ Future<void> pickAndSend(BuildContext context, AppState state, PeerInfo peer) as
   if (paths.isEmpty) return;
   state.sendFiles(peer.id, paths);
   if (!context.mounted) return;
-  _toast(context, '正在向 ${peer.name} 发送 ${paths.length} 项');
+  _toast(context, AppLocalizations.of(context).sendingItems(paths.length, peer.name));
 }
 
 Future<void> pickFolderAndSend(BuildContext context, AppState state, PeerInfo peer) async {
@@ -18,7 +19,10 @@ Future<void> pickFolderAndSend(BuildContext context, AppState state, PeerInfo pe
   if (dir == null || dir.isEmpty) return;
   state.sendFiles(peer.id, [dir]);
   if (!context.mounted) return;
-  _toast(context, '正在向 ${peer.name} 发送文件夹「${dir.split('/').last}」');
+  _toast(
+    context,
+    AppLocalizations.of(context).sendingFolder(dir.split(RegExp(r'[/\\]')).last, peer.name),
+  );
 }
 
 Future<void> chooseDeviceThenSend(
@@ -27,9 +31,10 @@ Future<void> chooseDeviceThenSend(
   List<String> paths,
 ) async {
   if (paths.isEmpty) return;
+  final l10n = AppLocalizations.of(context);
   final targets = state.onlinePeers;
   if (targets.isEmpty) {
-    _toast(context, '没有在线设备可发送');
+    _toast(context, l10n.noOnlineDevices);
     return;
   }
   final peer = await showModalBottomSheet<PeerInfo>(
@@ -43,7 +48,7 @@ Future<void> chooseDeviceThenSend(
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(
-              '发送 ${paths.length} 项到…',
+              AppLocalizations.of(ctx).sendItemsTo(paths.length),
               style: Theme.of(ctx).textTheme.titleMedium,
             ),
           ),
@@ -61,7 +66,9 @@ Future<void> chooseDeviceThenSend(
   );
   if (peer != null) {
     state.sendFiles(peer.id, paths);
-    if (context.mounted) _toast(context, '正在向 ${peer.name} 发送');
+    if (context.mounted) {
+      _toast(context, AppLocalizations.of(context).sendingTo(peer.name));
+    }
   }
 }
 
