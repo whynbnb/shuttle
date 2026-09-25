@@ -9,6 +9,14 @@ Future<void> showSettingsSheet(BuildContext context, AppState state) {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
+    enableDrag: true,
+    isDismissible: true,
+    // Cap the height so the scrim above stays tappable and the sheet never
+    // covers the whole window (which made it hard to close).
+    constraints: BoxConstraints(
+      maxWidth: 560,
+      maxHeight: MediaQuery.of(context).size.height * 0.85,
+    ),
     builder: (_) => _SettingsSheet(state: state),
   );
 }
@@ -49,8 +57,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.settings, style: theme.textTheme.titleLarge),
-            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(child: Text(l10n.settings, style: theme.textTheme.titleLarge)),
+                IconButton(
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
             Text(
               '${l10n.thisDevice} · ${widget.state.deviceId.split('-').first.toUpperCase()}',
               style: theme.textTheme.bodySmall?.copyWith(

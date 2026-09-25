@@ -28,11 +28,18 @@ class _ShuttleMaterialApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    // Only rebuild the app shell when the language changes, not on every
+    // peer/transfer update.
+    final localeCode = context.select<AppState, String>((s) => s.localeCode);
+    final locale = switch (localeCode) {
+      'zh' => const Locale('zh'),
+      'en' => const Locale('en'),
+      _ => null,
+    };
     return MaterialApp(
       title: 'Shuttle',
       debugShowCheckedModeBanner: false,
-      locale: state.locale,
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: buildShuttleTheme(Brightness.light),

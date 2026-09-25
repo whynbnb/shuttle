@@ -50,7 +50,9 @@ class _HomePageState extends State<HomePage> {
     final state = context.read<AppState>();
     final accepted = await showDialog<bool>(
       context: context,
-      barrierDismissible: false,
+      // Dismissing the prompt (tap outside / Esc) counts as declining, so it
+      // can never trap the UI.
+      barrierDismissible: true,
       builder: (ctx) {
         final theme = Theme.of(ctx);
         final l10n = AppLocalizations.of(ctx);
