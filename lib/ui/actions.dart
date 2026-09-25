@@ -10,7 +10,7 @@ Future<void> pickAndSend(BuildContext context, AppState state, PeerInfo peer) as
   if (paths.isEmpty) return;
   state.sendFiles(peer.id, paths);
   if (!context.mounted) return;
-  _toast(context, 'Sending ${paths.length} item(s) to ${peer.name}');
+  _toast(context, '正在向 ${peer.name} 发送 ${paths.length} 项');
 }
 
 Future<void> pickFolderAndSend(BuildContext context, AppState state, PeerInfo peer) async {
@@ -18,7 +18,7 @@ Future<void> pickFolderAndSend(BuildContext context, AppState state, PeerInfo pe
   if (dir == null || dir.isEmpty) return;
   state.sendFiles(peer.id, [dir]);
   if (!context.mounted) return;
-  _toast(context, 'Sending folder "${dir.split('/').last}" to ${peer.name}');
+  _toast(context, '正在向 ${peer.name} 发送文件夹「${dir.split('/').last}」');
 }
 
 Future<void> chooseDeviceThenSend(
@@ -29,7 +29,7 @@ Future<void> chooseDeviceThenSend(
   if (paths.isEmpty) return;
   final targets = state.onlinePeers;
   if (targets.isEmpty) {
-    _toast(context, 'No online devices to send to');
+    _toast(context, '没有在线设备可发送');
     return;
   }
   final peer = await showModalBottomSheet<PeerInfo>(
@@ -43,8 +43,8 @@ Future<void> chooseDeviceThenSend(
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(
-              'Send ${paths.length} item(s) to…',
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              '发送 ${paths.length} 项到…',
+              style: Theme.of(ctx).textTheme.titleMedium,
             ),
           ),
           for (final p in targets)
@@ -61,7 +61,7 @@ Future<void> chooseDeviceThenSend(
   );
   if (peer != null) {
     state.sendFiles(peer.id, paths);
-    if (context.mounted) _toast(context, 'Sending to ${peer.name}');
+    if (context.mounted) _toast(context, '正在向 ${peer.name} 发送');
   }
 }
 

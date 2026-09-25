@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../bridge/models.dart';
 import '../state/app_state.dart';
-import '../theme.dart';
 import 'actions.dart';
 import 'brand.dart';
 import 'device_card.dart';
@@ -25,8 +24,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    final state = context.read<AppState>();
-    state.addListener(_onState);
+    context.read<AppState>().addListener(_onState);
   }
 
   @override
@@ -55,13 +53,7 @@ class _HomePageState extends State<HomePage> {
       builder: (ctx) {
         final theme = Theme.of(ctx);
         return AlertDialog(
-          title: Row(
-            children: [
-              const Icon(Icons.download_rounded, color: ShuttleColors.accent),
-              const SizedBox(width: 10),
-              Expanded(child: Text('Incoming from ${req.from.name}')),
-            ],
-          ),
+          title: Text('来自 ${req.from.name} 的文件'),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -69,8 +61,10 @@ class _HomePageState extends State<HomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${req.files.length} file(s) · ${formatBytes(req.totalBytes)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  '${req.files.length} 个文件 · ${formatBytes(req.totalBytes)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 ConstrainedBox(
@@ -96,11 +90,11 @@ class _HomePageState extends State<HomePage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Decline'),
+              child: const Text('拒绝'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Accept'),
+              child: const Text('接收'),
             ),
           ],
         );
@@ -113,6 +107,31 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: Row(
+          children: [
+            const BrandMark(size: 26),
+            const SizedBox(width: 10),
+            Text('Shuttle', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(width: 6),
+            Text(
+              '齐达',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => showSettingsSheet(context, state),
+            icon: const Icon(Icons.settings_outlined),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
       body: DropTarget(
         onDragEntered: (_) => setState(() => _dragging = true),
         onDragExited: (_) => setState(() => _dragging = false),
@@ -124,7 +143,7 @@ class _HomePageState extends State<HomePage> {
         child: Stack(
           children: [
             _buildBody(state),
-            if (_dragging) _buildDropOverlay(),
+            if (_dragging) _buildDropOverlay(context),
           ],
         ),
       ),
@@ -138,70 +157,67 @@ class _HomePageState extends State<HomePage> {
     if (state.fatalError != null) {
       return _FatalError(message: state.fatalError!);
     }
-    return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 980;
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _Header(state: state),
-                const SizedBox(height: 22),
-                Expanded(
-                  child: wide
-                      ? Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _StatusCard(state: state),
+              const SizedBox(height: 20),
+              Expanded(
+                child: wide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _DevicesSection(state: state)),
+                          const SizedBox(width: 20),
+                          SizedBox(
+                            width: 340,
+                            child: SingleChildScrollView(child: TransfersPanel(state: state)),
+                          ),
+                        ],
+                      )
+                    : SingleChildScrollView(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: _DevicesSection(state: state)),
-                            const SizedBox(width: 22),
-                            SizedBox(
-                              width: 360,
-                              child: SingleChildScrollView(
-                                child: TransfersPanel(state: state),
-                              ),
-                            ),
+                            _DevicesSection(state: state),
+                            const SizedBox(height: 24),
+                            TransfersPanel(state: state),
                           ],
-                        )
-                      : SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _DevicesSection(state: state),
-                              const SizedBox(height: 26),
-                              TransfersPanel(state: state),
-                            ],
-                          ),
                         ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildDropOverlay() {
+  Widget _buildDropOverlay(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Positioned.fill(
       child: IgnorePointer(
         child: Container(
-          color: ShuttleColors.seed.withValues(alpha: 0.12),
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 26),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: ShuttleColors.seed, width: 2),
-              ),
-              child: const Column(
+          color: scheme.primary.withValues(alpha: 0.06),
+          alignment: Alignment.center,
+          child: Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: scheme.primary),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.move_to_inbox_rounded, size: 44, color: ShuttleColors.seed),
-                  SizedBox(height: 12),
-                  Text('Drop files to send', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Icon(Icons.file_download_outlined),
+                  SizedBox(width: 12),
+                  Text('松开以发送文件'),
                 ],
               ),
             ),
@@ -212,91 +228,150 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-class _Header extends StatelessWidget {
+/// Rounded card that highlights this device and the discovery status.
+class _StatusCard extends StatelessWidget {
   final AppState state;
-  const _Header({required this.state});
+  const _StatusCard({required this.state});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final online = state.onlinePeers.length;
-    return Row(
-      children: [
-        const BrandMark(size: 44),
-        const SizedBox(width: 14),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
           children: [
-            const BrandTitle(),
-            const SizedBox(height: 2),
-            Text(
-              '${state.deviceName} · ${online == 0 ? "searching…" : "$online online"}',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: scheme.primaryContainer,
+              child: Icon(Icons.computer_outlined, color: scheme.onPrimaryContainer),
             ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.deviceName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _Pill(text: '本机'),
+                      _Pill(text: platformLabel(state.platform)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            _StatusPill(online: online),
           ],
         ),
-        const Spacer(),
-        if (state.fatalError == null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: ShuttleColors.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(30),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const _PulseDot(),
-                const SizedBox(width: 8),
-                Text(
-                  'LAN active',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: ShuttleColors.accent,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(width: 6),
-        IconButton(
-          tooltip: 'Settings',
-          onPressed: () => showSettingsSheet(context, state),
-          icon: const Icon(Icons.settings_outlined),
-        ),
-      ],
+      ),
     );
   }
 }
 
-class _PulseDot extends StatefulWidget {
-  const _PulseDot();
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  )..repeat(reverse: true);
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+class _StatusPill extends StatelessWidget {
+  final int online;
+  const _StatusPill({required this.online});
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: Tween(begin: 0.35, end: 1.0).animate(_c),
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: const BoxDecoration(color: ShuttleColors.accent, shape: BoxShape.circle),
+    final scheme = Theme.of(context).colorScheme;
+    final searching = online == 0;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
       ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (searching)
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+            )
+          else
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
+            ),
+          const SizedBox(width: 8),
+          Text(
+            searching ? '正在搜索设备…' : '在线 $online 台',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  final String text;
+  const _Pill({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  final int count;
+  const _SectionHeader({required this.title, this.count = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Row(
+      children: [
+        Text(title, style: theme.textTheme.titleMedium),
+        if (count > 0) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text('$count', style: theme.textTheme.labelSmall),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -307,41 +382,25 @@ class _DevicesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final peers = state.peers;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(Icons.wifi_tethering_rounded, size: 20, color: theme.colorScheme.onSurfaceVariant),
-            const SizedBox(width: 8),
-            Text(
-              'Nearby devices',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(width: 8),
-            if (peers.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text('${peers.length}', style: theme.textTheme.labelSmall),
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
+        _SectionHeader(title: '附近设备', count: peers.length),
+        const SizedBox(height: 12),
         if (peers.isEmpty)
-          _EmptyDevices()
+          const _EmptyCard(
+            icon: Icons.wifi_tethering_outlined,
+            text: '正在搜索局域网设备…',
+            spinner: true,
+          )
         else
           LayoutBuilder(
             builder: (context, c) {
               final cardWidth = c.maxWidth >= 640 ? 300.0 : c.maxWidth;
               return Wrap(
-                spacing: 14,
-                runSpacing: 14,
+                spacing: 12,
+                runSpacing: 12,
                 children: [
                   for (final p in peers)
                     SizedBox(width: cardWidth, child: DeviceCard(peer: p, state: state)),
@@ -354,39 +413,43 @@ class _DevicesSection extends StatelessWidget {
   }
 }
 
-class _EmptyDevices extends StatelessWidget {
+class _EmptyCard extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final bool spinner;
+  const _EmptyCard({required this.icon, required this.text, this.spinner = false});
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 46, horizontal: 24),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.4)),
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
       ),
-      child: Column(
-        children: [
-          SizedBox(
-            width: 54,
-            height: 54,
-            child: CircularProgressIndicator(
-              strokeWidth: 3,
-              color: ShuttleColors.seed.withValues(alpha: 0.7),
-            ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+        child: Center(
+          child: Column(
+            children: [
+              if (spinner)
+                const SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                )
+              else
+                Icon(icon, size: 26, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                text,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Scanning the local network',
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Announcing over multicast, broadcast and known peers on every interface.',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -405,15 +468,16 @@ class _FatalError extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline_rounded, size: 52, color: ShuttleColors.danger),
+            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
             const SizedBox(height: 16),
-            Text('Shuttle core failed to start',
-                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+            Text('核心启动失败', style: theme.textTheme.titleLarge),
             const SizedBox(height: 10),
             SelectableText(
               message,
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),

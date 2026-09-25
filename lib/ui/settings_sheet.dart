@@ -2,7 +2,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
-import '../theme.dart';
 
 Future<void> showSettingsSheet(BuildContext context, AppState state) {
   return showModalBottomSheet<void>(
@@ -47,17 +46,17 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Settings', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+          Text('设置', style: theme.textTheme.titleLarge),
           const SizedBox(height: 4),
           Text(
-            'This device · ${widget.state.deviceId.split('-').first.toUpperCase()}',
+            '本机 · ${widget.state.deviceId.split('-').first.toUpperCase()}',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 20),
           TextField(
             controller: _name,
             decoration: const InputDecoration(
-              labelText: 'Device name',
+              labelText: '设备名称',
               prefixIcon: Icon(Icons.badge_outlined),
             ),
           ),
@@ -70,7 +69,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             },
             child: InputDecorator(
               decoration: const InputDecoration(
-                labelText: 'Download folder',
+                labelText: '下载目录',
                 prefixIcon: Icon(Icons.download_outlined),
                 suffixIcon: Icon(Icons.folder_open_rounded),
               ),
@@ -81,24 +80,20 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _autoAccept,
-            activeTrackColor: ShuttleColors.accent,
             onChanged: (v) => setState(() => _autoAccept = v),
-            title: const Text('Auto-accept incoming files'),
-            subtitle: const Text('Skip the confirmation prompt'),
+            title: const Text('自动接收文件'),
+            subtitle: const Text('跳过接收确认'),
           ),
           const SizedBox(height: 8),
           Row(
             children: [
               const Icon(Icons.hub_outlined, size: 20),
               const SizedBox(width: 12),
-              const Text('Parallel connections'),
+              const Text('并行连接数'),
               const Spacer(),
               Text(
                 _connections.round().toString(),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: ShuttleColors.seed,
-                ),
+                style: theme.textTheme.titleMedium,
               ),
             ],
           ),
@@ -107,12 +102,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             min: 1,
             max: 16,
             divisions: 15,
-            activeColor: ShuttleColors.seed,
             label: _connections.round().toString(),
             onChanged: (v) => setState(() => _connections = v),
           ),
           Text(
-            'More connections can saturate fast networks; 8 is a good default.',
+            '连接数越大越能跑满高速网络，默认 8。',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 20),
@@ -128,7 +122,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 );
                 if (context.mounted) Navigator.pop(context);
               },
-              child: const Text('Save'),
+              child: const Text('保存'),
             ),
           ),
         ],

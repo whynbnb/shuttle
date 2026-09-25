@@ -31,6 +31,8 @@ class AppState extends ChangeNotifier {
 
   String _dataDir = '';
 
+  String get platform => _platformId();
+
   List<PeerInfo> get onlinePeers => peers.where((p) => p.online).toList();
 
   Future<void> boot() async {
