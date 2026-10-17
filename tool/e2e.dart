@@ -205,6 +205,32 @@ Future<void> main() async {
   }
 
   stdout.writeln('E2E PASS: file + folder transfers verified');
+
+  // ---- scenario 3: text / clipboard message ----
+  final payloadText = 'hello shuttle 齐达\n${DateTime.now().toIso8601String()}\n中文测试';
+  final textId = core.sendText(peer.id, payloadText);
+  if (textId == null) {
+    stdout.writeln('E2E FAIL: text send rejected');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final receivedText = File('$dirA/received_text.txt');
+  var textOk = false;
+  for (var i = 0; i < 40; i++) {
+    if (receivedText.existsSync() && receivedText.readAsStringSync() == payloadText) {
+      textOk = true;
+      break;
+    }
+    await Future.delayed(const Duration(milliseconds: 250));
+  }
+  if (!textOk) {
+    stdout.writeln('E2E FAIL: text not received intact');
+    _dumpReceiverLog(dirA);
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+
+  stdout.writeln('E2E PASS: file + folder + text transfers verified');
   proc.kill(ProcessSignal.sigkill);
   exit(0);
 }

@@ -170,6 +170,38 @@ pub extern "C" fn shuttle_send(payload_json: *const c_char) -> *mut c_char {
     to_c_string(serde_json::json!({ "ok": true, "transferId": transfer_id }).to_string())
 }
 
+/// `payload_json` = `{"targetId":"...","text":"..."}`.
+/// Returns `{"ok":true,"id":"..."}`.
+#[no_mangle]
+pub extern "C" fn shuttle_send_text(payload_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload_json) };
+    #[derive(serde::Deserialize)]
+    struct Req {
+        #[serde(rename = "targetId")]
+        target_id: String,
+        text: String,
+    }
+    let req: Req = match serde_json::from_str(&json) {
+        Ok(r) => r,
+        Err(e) => {
+            return to_c_string(
+                serde_json::json!({ "ok": false, "error": format!("bad request: {}", e) }).to_string(),
+            )
+        }
+    };
+    let Some(state) = state::state() else {
+        return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
+    };
+    let id = state::new_id();
+    let id_clone = id.clone();
+    rt().spawn(async move {
+        if let Err(e) = sender::send_text(state, id_clone, req.target_id, req.text).await {
+            eprintln!("[shuttle] send text error: {e}");
+        }
+    });
+    to_c_string(serde_json::json!({ "ok": true, "id": id }).to_string())
+}
+
 #[no_mangle]
 pub extern "C" fn shuttle_cancel(transfer_id: *const c_char) -> i32 {
     let id = unsafe { cstr_to_string(transfer_id) };

@@ -349,6 +349,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Send {count} item(s) to…'**
   String sendItemsTo(int count);
+
+  /// No description provided for @sendText.
+  ///
+  /// In en, this message translates to:
+  /// **'Send text'**
+  String get sendText;
+
+  /// No description provided for @composeText.
+  ///
+  /// In en, this message translates to:
+  /// **'Write text'**
+  String get composeText;
+
+  /// No description provided for @edit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get edit;
+
+  /// No description provided for @text.
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get text;
+
+  /// No description provided for @pasteAndSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste & send'**
+  String get pasteAndSend;
+
+  /// No description provided for @paste.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste'**
+  String get paste;
+
+  /// No description provided for @copy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get copy;
+
+  /// No description provided for @copied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get copied;
+
+  /// No description provided for @clipboardEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard is empty'**
+  String get clipboardEmpty;
+
+  /// No description provided for @noTexts.
+  ///
+  /// In en, this message translates to:
+  /// **'No text yet'**
+  String get noTexts;
+
+  /// No description provided for @textHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type or paste text…'**
+  String get textHint;
+
+  /// No description provided for @clear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get clear;
+
+  /// No description provided for @chooseDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a device'**
+  String get chooseDevice;
+
+  /// No description provided for @send.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get send;
+
+  /// No description provided for @sendTextTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send text to {name}'**
+  String sendTextTitle(String name);
 }
 
 class _AppLocalizationsDelegate

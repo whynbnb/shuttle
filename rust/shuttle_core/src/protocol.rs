@@ -14,8 +14,11 @@ pub const K_DATA_HELLO: u8 = 8;
 pub const K_CHUNK: u8 = 9;
 pub const K_CHUNK_ACK: u8 = 10;
 pub const K_CANCEL: u8 = 11;
+pub const K_TEXT: u8 = 12;
 
 pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
+/// Maximum size of a single text/clipboard message (UTF-8 bytes).
+pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Endpoint {
@@ -90,6 +93,12 @@ pub struct ChunkAck {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Complete {
     pub transfer_id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TextMessage {
+    pub id: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -15,6 +15,7 @@ class AppState extends ChangeNotifier {
 
   final List<PeerInfo> peers = [];
   final List<TransferInfo> transfers = [];
+  final List<TextInfo> texts = [];
   final List<LogEntry> logs = [];
   IncomingRequest? incoming;
 
@@ -137,6 +138,17 @@ class AppState extends ChangeNotifier {
         }
         transfers.sort((a, b) => b.startedAt.compareTo(a.startedAt));
         break;
+      case 'text':
+        final t = TextInfo.fromJson(ev['text'] as Map<String, dynamic>);
+        final ti = texts.indexWhere((x) => x.id == t.id);
+        if (ti >= 0) {
+          texts[ti] = t;
+        } else {
+          texts.insert(0, t);
+        }
+        texts.sort((a, b) => b.at.compareTo(a.at));
+        if (texts.length > 50) texts.removeRange(50, texts.length);
+        break;
       case 'incoming':
         incoming = IncomingRequest(
           transferId: ev['transfer_id'] as String? ?? '',
@@ -165,6 +177,20 @@ class AppState extends ChangeNotifier {
   }
 
   void cancel(String transferId) => _core?.cancel(transferId);
+
+  void sendText(String targetId, String text) {
+    if (text.trim().isEmpty) return;
+    final id = _core?.sendText(targetId, text);
+    if (id == null) {
+      logs.insert(0, LogEntry('error', 'Failed to send text to $targetId'));
+      notifyListeners();
+    }
+  }
+
+  void clearTexts() {
+    texts.clear();
+    notifyListeners();
+  }
 
   void respondIncoming(bool accept) {
     final req = incoming;

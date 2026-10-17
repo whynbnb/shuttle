@@ -109,6 +109,42 @@ class TransferInfo {
       );
 }
 
+class TextInfo {
+  final String id;
+  final String direction; // send | receive
+  final String peerId;
+  final String peerName;
+  final String status; // sent | received | error
+  final String text;
+  final String? error;
+  final int at;
+
+  TextInfo({
+    required this.id,
+    required this.direction,
+    required this.peerId,
+    required this.peerName,
+    required this.status,
+    required this.text,
+    required this.error,
+    required this.at,
+  });
+
+  bool get isSend => direction == 'send';
+  bool get isError => status == 'error';
+
+  factory TextInfo.fromJson(Map<String, dynamic> j) => TextInfo(
+        id: j['id'] as String? ?? '',
+        direction: j['direction'] as String? ?? 'receive',
+        peerId: j['peer_id'] as String? ?? '',
+        peerName: j['peer_name'] as String? ?? 'Unknown',
+        status: j['status'] as String? ?? '',
+        text: j['text'] as String? ?? '',
+        error: j['error'] as String?,
+        at: (j['at'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class IncomingRequest {
   final String transferId;
   final PeerInfo from;

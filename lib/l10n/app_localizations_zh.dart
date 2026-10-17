@@ -158,4 +158,51 @@ class AppLocalizationsZh extends AppLocalizations {
   String sendItemsTo(int count) {
     return '发送 $count 项到…';
   }
+
+  @override
+  String get sendText => '发送文本';
+
+  @override
+  String get composeText => '写文本';
+
+  @override
+  String get edit => '编辑';
+
+  @override
+  String get text => '文本';
+
+  @override
+  String get pasteAndSend => '粘贴并发送';
+
+  @override
+  String get paste => '粘贴';
+
+  @override
+  String get copy => '复制';
+
+  @override
+  String get copied => '已复制到剪贴板';
+
+  @override
+  String get clipboardEmpty => '剪贴板为空';
+
+  @override
+  String get noTexts => '暂无文本';
+
+  @override
+  String get textHint => '输入或粘贴文本…';
+
+  @override
+  String get clear => '清空';
+
+  @override
+  String get chooseDevice => '选择设备';
+
+  @override
+  String get send => '发送';
+
+  @override
+  String sendTextTitle(String name) {
+    return '发送文本给 $name';
+  }
 }

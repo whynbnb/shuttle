@@ -9,6 +9,7 @@ import 'actions.dart';
 import 'brand.dart';
 import 'device_card.dart';
 import 'settings_sheet.dart';
+import 'text_panel.dart';
 import 'transfers_panel.dart';
 
 class HomePage extends StatefulWidget {
@@ -180,7 +181,16 @@ class _HomePageState extends State<HomePage> {
                           const SizedBox(width: 20),
                           SizedBox(
                             width: 340,
-                            child: SingleChildScrollView(child: TransfersPanel(state: state)),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  TransfersPanel(state: state),
+                                  const SizedBox(height: 24),
+                                  TextPanel(state: state),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       )
@@ -191,6 +201,8 @@ class _HomePageState extends State<HomePage> {
                             _DevicesSection(state: state),
                             const SizedBox(height: 24),
                             TransfersPanel(state: state),
+                            const SizedBox(height: 24),
+                            TextPanel(state: state),
                           ],
                         ),
                       ),

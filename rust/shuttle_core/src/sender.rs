@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use crate::net;
 use crate::protocol::*;
 use crate::state::{
-    self, emit_transfer, new_id, now_ms, AppState, Peer, TransferFile, TransferInfo,
+    self, emit_transfer, new_id, now_ms, AppState, Peer, TextInfo, TransferFile, TransferInfo,
     TransferProgress,
 };
 use crate::wire::{read_json, write_json};
@@ -165,6 +165,112 @@ pub async fn send_files(
             }
         }
     }
+}
+
+/// Send a text/clipboard message to a peer. Emits a `Text` event for both
+/// success and failure so the UI can keep a history.
+pub async fn send_text(
+    state: Arc<AppState>,
+    id: String,
+    target_id: String,
+    text: String,
+) -> anyhow::Result<()> {
+    let peer = {
+        let peers = state.peers.read().await;
+        peers.get(&target_id).cloned()
+    };
+    let Some(peer) = peer else {
+        anyhow::bail!("device not found");
+    };
+
+    let result = if text.is_empty() {
+        Err(anyhow::anyhow!("empty text"))
+    } else if text.len() > MAX_TEXT_BYTES {
+        Err(anyhow::anyhow!("text too large"))
+    } else {
+        do_send_text(&state, &id, &peer, &text).await
+    };
+
+    match result {
+        Ok(()) => {
+            if let Some(p) = state.peers.write().await.get_mut(&peer.endpoint.device_id) {
+                p.last_seen = now_ms();
+            }
+            state::emit(
+                &state,
+                state::Event::Text {
+                    text: TextInfo {
+                        id,
+                        direction: "send".into(),
+                        peer_id: peer.endpoint.device_id.clone(),
+                        peer_name: peer.endpoint.device_name.clone(),
+                        status: "sent".into(),
+                        text,
+                        error: None,
+                        at: now_ms(),
+                    },
+                },
+            );
+            Ok(())
+        }
+        Err(e) => {
+            state::emit(
+                &state,
+                state::Event::Text {
+                    text: TextInfo {
+                        id,
+                        direction: "send".into(),
+                        peer_id: peer.endpoint.device_id.clone(),
+                        peer_name: peer.endpoint.device_name.clone(),
+                        status: "error".into(),
+                        text,
+                        error: Some(e.to_string()),
+                        at: now_ms(),
+                    },
+                },
+            );
+            Err(e)
+        }
+    }
+}
+
+async fn do_send_text(
+    state: &Arc<AppState>,
+    id: &str,
+    peer: &Peer,
+    text: &str,
+) -> anyhow::Result<()> {
+    let cands = candidates(peer);
+    if cands.is_empty() {
+        anyhow::bail!("no usable address for peer");
+    }
+    let control = connect_any(&cands)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let (r, w) = control.into_split();
+    let mut r = tokio::io::BufReader::new(r);
+    let mut w = tokio::io::BufWriter::new(w);
+
+    write_json(&mut w, K_HELLO, &our_endpoint(state).await).await?;
+    let (_k, _ack): (u8, Endpoint) = read_json(&mut r).await?;
+    write_json(
+        &mut w,
+        K_TEXT,
+        &TextMessage {
+            id: id.to_string(),
+            text: text.to_string(),
+        },
+    )
+    .await?;
+    let (_k, done): (u8, Done) = read_json(&mut r).await?;
+    if !done.ok {
+        anyhow::bail!(if done.err.is_empty() {
+            "receiver rejected text".to_string()
+        } else {
+            done.err
+        });
+    }
+    Ok(())
 }
 
 async fn fail(state: &Arc<AppState>, id: &str, msg: &str) -> anyhow::Result<()> {

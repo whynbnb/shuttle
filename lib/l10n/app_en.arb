@@ -80,5 +80,22 @@
   "@sendingTo": { "placeholders": { "name": { "type": "String" } } },
   "noOnlineDevices": "No online devices to send to",
   "sendItemsTo": "Send {count} item(s) to…",
-  "@sendItemsTo": { "placeholders": { "count": { "type": "int" } } }
+  "@sendItemsTo": { "placeholders": { "count": { "type": "int" } } },
+
+  "sendText": "Send text",
+  "composeText": "Write text",
+  "edit": "Edit",
+  "text": "Text",
+  "pasteAndSend": "Paste & send",
+  "paste": "Paste",
+  "copy": "Copy",
+  "copied": "Copied to clipboard",
+  "clipboardEmpty": "Clipboard is empty",
+  "noTexts": "No text yet",
+  "textHint": "Type or paste text…",
+  "clear": "Clear",
+  "chooseDevice": "Choose a device",
+  "send": "Send",
+  "sendTextTitle": "Send text to {name}",
+  "@sendTextTitle": { "placeholders": { "name": { "type": "String" } } }
 }

@@ -79,6 +79,45 @@ void _toast(BuildContext context, String message) {
     ..showSnackBar(SnackBar(content: Text(message)));
 }
 
+/// Returns an online peer, asking the user to choose when there are several.
+Future<PeerInfo?> pickOnlinePeer(BuildContext context, AppState state) async {
+  final l10n = AppLocalizations.of(context);
+  final peers = state.onlinePeers;
+  if (peers.isEmpty) {
+    _toast(context, l10n.noOnlineDevices);
+    return null;
+  }
+  if (peers.length == 1) return peers.first;
+
+  return showModalBottomSheet<PeerInfo>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: Text(
+              AppLocalizations.of(ctx).chooseDevice,
+              style: Theme.of(ctx).textTheme.titleMedium,
+            ),
+          ),
+          for (final p in peers)
+            ListTile(
+              leading: Icon(platformIcon(p.platform)),
+              title: Text(p.name),
+              subtitle: Text(platformLabel(p.platform)),
+              onTap: () => Navigator.pop(ctx, p),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+}
+
 IconData platformIcon(String platform) {
   switch (platform.toLowerCase()) {
     case 'macos':

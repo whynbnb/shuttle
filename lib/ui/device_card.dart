@@ -4,6 +4,7 @@ import '../bridge/models.dart';
 import '../state/app_state.dart';
 import '../l10n/app_localizations.dart';
 import 'actions.dart';
+import 'text_dialog.dart';
 
 class DeviceCard extends StatelessWidget {
   final PeerInfo peer;
@@ -78,6 +79,12 @@ class DeviceCard extends StatelessWidget {
                     icon: const Icon(Icons.upload_file_outlined, size: 18),
                     label: Text(l10n.sendFiles),
                   ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  tooltip: l10n.sendText,
+                  onPressed: online ? () => showComposeTextDialog(context, state, peer: peer) : null,
+                  icon: const Icon(Icons.notes_outlined, size: 20),
                 ),
                 const SizedBox(width: 8),
                 IconButton.outlined(

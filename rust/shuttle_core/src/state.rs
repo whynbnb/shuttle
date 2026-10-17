@@ -149,10 +149,23 @@ pub struct TransferInfo {
 }
 
 #[derive(Serialize, Clone, Debug)]
+pub struct TextInfo {
+    pub id: String,
+    pub direction: String, // "send" | "receive"
+    pub peer_id: String,
+    pub peer_name: String,
+    pub status: String, // sent | received | error
+    pub text: String,
+    pub error: Option<String>,
+    pub at: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Peers { peers: Vec<PeerInfo> },
     Transfer { transfer: TransferInfo },
+    Text { text: TextInfo },
     Incoming {
         transfer_id: String,
         from: PeerInfo,

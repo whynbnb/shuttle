@@ -28,6 +28,13 @@ Future<void> main(List<String> args) async {
     if (e['type'] == 'log') {
       stdout.writeln('receiver log: ${e['message']}');
     }
+    if (e['type'] == 'text') {
+      final t = e['text'] as Map<String, dynamic>;
+      if (t['direction'] == 'receive') {
+        File('$dir/received_text.txt').writeAsStringSync(t['text'] as String? ?? '');
+        stdout.writeln('receiver got text');
+      }
+    }
     if (e['type'] == 'transfer') {
       final t = e['transfer'] as Map<String, dynamic>;
       if (t['direction'] == 'receive' &&

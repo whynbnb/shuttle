@@ -14,7 +14,7 @@ use crate::net;
 use crate::protocol::*;
 use crate::state::{
     self, emit_peers, emit_transfer, now_ms, AppState, Event, PeerInfo, RecvFile, RecvSession,
-    TransferFile, TransferInfo, TransferProgress, CHUNK_SIZE,
+    TextInfo, TransferFile, TransferInfo, TransferProgress, CHUNK_SIZE,
 };
 use crate::wire::{read_frame, write_json};
 
@@ -105,6 +105,54 @@ async fn handle_control(
     write_json(&mut w, K_HELLO_ACK, &our_endpoint(&state).await).await?;
 
     let (kind, payload) = read_frame(&mut r).await?;
+
+    // Text/clipboard messages share the HELLO handshake but skip the file flow.
+    if kind == K_TEXT {
+        let msg: TextMessage = match serde_json::from_slice(&payload) {
+            Ok(m) => m,
+            Err(_) => {
+                write_json(
+                    &mut w,
+                    K_DONE,
+                    &Done { ok: false, err: "bad text message".into() },
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        if msg.text.len() > MAX_TEXT_BYTES {
+            write_json(
+                &mut w,
+                K_DONE,
+                &Done { ok: false, err: "text too large".into() },
+            )
+            .await?;
+            return Ok(());
+        }
+        state::emit(
+            &state,
+            Event::Text {
+                text: TextInfo {
+                    id: msg.id,
+                    direction: "receive".into(),
+                    peer_id: hello.device_id.clone(),
+                    peer_name: hello.device_name.clone(),
+                    status: "received".into(),
+                    text: msg.text,
+                    error: None,
+                    at: now_ms(),
+                },
+            },
+        );
+        write_json(
+            &mut w,
+            K_DONE,
+            &Done { ok: true, err: String::new() },
+        )
+        .await?;
+        return Ok(());
+    }
+
     if kind != K_MANIFEST {
         return Ok(());
     }

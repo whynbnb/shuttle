@@ -47,5 +47,21 @@
   "sendingFolder": "正在向 {name} 发送文件夹「{folder}」",
   "sendingTo": "正在向 {name} 发送",
   "noOnlineDevices": "没有在线设备可发送",
-  "sendItemsTo": "发送 {count} 项到…"
+  "sendItemsTo": "发送 {count} 项到…",
+
+  "sendText": "发送文本",
+  "composeText": "写文本",
+  "edit": "编辑",
+  "text": "文本",
+  "pasteAndSend": "粘贴并发送",
+  "paste": "粘贴",
+  "copy": "复制",
+  "copied": "已复制到剪贴板",
+  "clipboardEmpty": "剪贴板为空",
+  "noTexts": "暂无文本",
+  "textHint": "输入或粘贴文本…",
+  "clear": "清空",
+  "chooseDevice": "选择设备",
+  "send": "发送",
+  "sendTextTitle": "发送文本给 {name}"
 }

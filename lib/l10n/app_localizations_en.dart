@@ -159,4 +159,51 @@ class AppLocalizationsEn extends AppLocalizations {
   String sendItemsTo(int count) {
     return 'Send $count item(s) to…';
   }
+
+  @override
+  String get sendText => 'Send text';
+
+  @override
+  String get composeText => 'Write text';
+
+  @override
+  String get edit => 'Edit';
+
+  @override
+  String get text => 'Text';
+
+  @override
+  String get pasteAndSend => 'Paste & send';
+
+  @override
+  String get paste => 'Paste';
+
+  @override
+  String get copy => 'Copy';
+
+  @override
+  String get copied => 'Copied to clipboard';
+
+  @override
+  String get clipboardEmpty => 'Clipboard is empty';
+
+  @override
+  String get noTexts => 'No text yet';
+
+  @override
+  String get textHint => 'Type or paste text…';
+
+  @override
+  String get clear => 'Clear';
+
+  @override
+  String get chooseDevice => 'Choose a device';
+
+  @override
+  String get send => 'Send';
+
+  @override
+  String sendTextTitle(String name) {
+    return 'Send text to $name';
+  }
 }

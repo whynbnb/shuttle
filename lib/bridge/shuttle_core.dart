@@ -50,6 +50,8 @@ class ShuttleCore {
   late final _NoArgJsonDart _getTransfers =
       _lib.lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_transfers');
   late final _SendDart _send = _lib.lookupFunction<_SendC, _SendDart>('shuttle_send');
+  late final _SendDart _sendText =
+      _lib.lookupFunction<_SendC, _SendDart>('shuttle_send_text');
   late final _StrArgDart _cancel = _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_cancel');
   late final _RespondDart _respond =
       _lib.lookupFunction<_RespondC, _RespondDart>('shuttle_respond');
@@ -182,6 +184,16 @@ class ShuttleCore {
     malloc.free(p);
     final map = _takeJson(res);
     if (map != null && map['ok'] == true) return map['transferId'] as String?;
+    return null;
+  }
+
+  String? sendText(String targetId, String text) {
+    final payload = jsonEncode({'targetId': targetId, 'text': text});
+    final p = payload.toNativeUtf8();
+    final res = _sendText(p);
+    malloc.free(p);
+    final map = _takeJson(res);
+    if (map != null && map['ok'] == true) return map['id'] as String?;
     return null;
   }
 
