@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -19,26 +19,48 @@ use crate::state::{
 };
 use crate::wire::{read_frame, write_json};
 
-fn candidates(peer: &Peer) -> Vec<SocketAddr> {
-    let mut v4 = Vec::new();
-    let mut v6 = Vec::new();
+fn candidates(peer: &Peer, health: &HashMap<String, state::AddrHealth>) -> Vec<SocketAddr> {
+    let mut all = Vec::new();
     let mut seen = HashSet::new();
     for a in &peer.addresses {
         let Some(addr) = net::peer_socket_addr(a, peer.endpoint.tcp_port) else {
             continue;
         };
-        if !seen.insert(addr) {
-            continue;
-        }
-        match addr {
-            SocketAddr::V4(_) => v4.push(addr),
-            SocketAddr::V6(_) => v6.push(addr),
+        if seen.insert(addr) {
+            all.push(addr);
         }
     }
-    // Try IPv4 and IPv6 (including scoped link-local) in parallel; the order
-    // only matters as a deterministic fallback list.
-    v4.extend(v6);
-    v4
+    if all.is_empty() {
+        return all;
+    }
+    let now = now_ms();
+    let is_bad = |addr: &SocketAddr| {
+        health
+            .get(&state::addr_health_key(*addr))
+            .map(|h| h.recently_failed(now))
+            .unwrap_or(false)
+    };
+    // When a previous attempt failed recently for one address but alternative
+    // addresses exist, skip the failed one on the immediate retry so traffic
+    // actually fails over to another interface/IP. If every address failed
+    // recently, keep all of them (sorted) so a transient outage can recover.
+    if all.iter().any(|a| !is_bad(a)) {
+        all.retain(|a| !is_bad(a));
+    }
+    let rank = |addr: &SocketAddr| -> (u8, u8, u64) {
+        let h = health.get(&state::addr_health_key(*addr));
+        let fam = match addr {
+            SocketAddr::V4(_) => 0u8,
+            SocketAddr::V6(_) => 1u8,
+        };
+        match h {
+            Some(h) if h.last_success > h.last_failure => (0, fam, u64::MAX - h.last_success),
+            Some(h) if h.last_failure > h.last_success => (2, fam, h.last_failure),
+            _ => (1, fam, 0),
+        }
+    };
+    all.sort_by_key(rank);
+    all
 }
 
 async fn connect_any(cands: &[SocketAddr]) -> Option<TcpStream> {
@@ -361,33 +383,19 @@ async fn send_files_impl(
         .await
         .insert(transfer_id.clone(), cancel.clone());
 
-    let result = if opts.reliable {
-        reliable_send_loop(
-            &state,
-            &transfer_id,
-            &target_id,
-            &root_name,
-            &inputs,
-            &metas,
-            &opts.room,
-            &opts.room_msg_id,
-            &cancel,
-        )
-        .await
-    } else {
-        do_send(
-            &state,
-            &transfer_id,
-            peer.as_ref().unwrap(),
-            &root_name,
-            &inputs,
-            &metas,
-            &opts.room,
-            &opts.room_msg_id,
-            &cancel,
-        )
-        .await
-    };
+    let result = send_loop(
+        &state,
+        &transfer_id,
+        &target_id,
+        &root_name,
+        &inputs,
+        &metas,
+        &opts.room,
+        &opts.room_msg_id,
+        &cancel,
+        opts.reliable,
+    )
+    .await;
 
     state.cancel.write().await.remove(&transfer_id);
     state.progress.write().await.remove(&transfer_id);
@@ -484,7 +492,7 @@ fn is_permanent_send_error(msg: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn reliable_send_loop(
+async fn send_loop(
     state: &Arc<AppState>,
     transfer_id: &str,
     target_id: &str,
@@ -494,6 +502,7 @@ async fn reliable_send_loop(
     room: &str,
     room_msg_id: &str,
     cancel: &Arc<AtomicBool>,
+    reliable: bool,
 ) -> anyhow::Result<()> {
     let mut attempt = 0u32;
     loop {
@@ -505,13 +514,26 @@ async fn reliable_send_loop(
             peers.get(target_id).cloned()
         };
         let Some(peer) = peer else {
-            mark_waiting(state, transfer_id).await;
-            if sleep_cancelable(cancel, Duration::from_millis(500)).await {
-                anyhow::bail!("cancelled");
+            if reliable {
+                mark_waiting(state, transfer_id).await;
+                if sleep_cancelable(cancel, Duration::from_millis(500)).await {
+                    anyhow::bail!("cancelled");
+                }
+                continue;
             }
-            continue;
+            anyhow::bail!("device not found");
         };
-        if !peer.online() || peer.endpoint.tcp_port == 0 || peer.addresses.is_empty() {
+        if peer.endpoint.tcp_port == 0 || peer.addresses.is_empty() {
+            if reliable {
+                mark_waiting(state, transfer_id).await;
+                if sleep_cancelable(cancel, Duration::from_millis(500)).await {
+                    anyhow::bail!("cancelled");
+                }
+                continue;
+            }
+            anyhow::bail!("no usable address for peer");
+        }
+        if reliable && !peer.online() {
             mark_waiting(state, transfer_id).await;
             if sleep_cancelable(cancel, Duration::from_millis(500)).await {
                 anyhow::bail!("cancelled");
@@ -519,6 +541,8 @@ async fn reliable_send_loop(
             continue;
         }
 
+        let used_addr: Arc<std::sync::Mutex<Option<SocketAddr>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let res = do_send(
             state,
             transfer_id,
@@ -529,6 +553,7 @@ async fn reliable_send_loop(
             room,
             room_msg_id,
             cancel,
+            &used_addr,
         )
         .await;
         state.progress.write().await.remove(transfer_id);
@@ -540,13 +565,23 @@ async fn reliable_send_loop(
                     anyhow::bail!("cancelled");
                 }
                 let msg = e.to_string();
-                if is_permanent_send_error(&msg) {
+                let permanent = is_permanent_send_error(&msg);
+                if !permanent {
+                    if let Some(addr) = used_addr.lock().ok().and_then(|g| *g) {
+                        state::mark_addr_failure(state, addr);
+                    }
+                }
+                if permanent {
                     return Err(e);
                 }
-                // Transient failure (connection reset, timeout, receiver
-                // restarting, ...): wait for the device to come back and retry.
-                mark_waiting(state, transfer_id).await;
                 attempt = attempt.saturating_add(1);
+                // Direct transfers get a few quick failover retries (e.g.
+                // switch to another IP of the same peer); room outbox jobs
+                // keep waiting until the peer comes back.
+                if !reliable && attempt >= 4 {
+                    return Err(e);
+                }
+                mark_waiting(state, transfer_id).await;
                 let delay_ms = (500 + (attempt.min(5) as u64) * 500).min(3000);
                 if sleep_cancelable(cancel, Duration::from_millis(delay_ms)).await {
                     anyhow::bail!("cancelled");
@@ -716,17 +751,30 @@ async fn do_send_text(
     if !supports_capability(&peer.endpoint.capabilities, CAP_TEXT) {
         anyhow::bail!("peer does not support text messages");
     }
-    let cands = candidates(peer);
+    let health = state::addr_health_snapshot(state);
+    let cands = candidates(peer, &health);
     if cands.is_empty() {
         anyhow::bail!("no usable address for peer");
     }
-    let control = connect_any(&cands)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let connect_started = Instant::now();
+    let control = match connect_any(&cands).await {
+        Some(s) => s,
+        None => {
+            for a in &cands {
+                state::mark_addr_failure(state, *a);
+            }
+            anyhow::bail!("cannot connect to peer");
+        }
+    };
     let control_addr = control
         .peer_addr()
         .map(net::canonical_socket_addr)
         .unwrap_or(cands[0]);
+    state::mark_addr_success(
+        state,
+        control_addr,
+        connect_started.elapsed().as_millis() as u64,
+    );
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let mut w = tokio::io::BufWriter::new(w);
@@ -822,17 +870,30 @@ async fn do_send_room_delete(
     room: &str,
     id: &str,
 ) -> anyhow::Result<()> {
-    let cands = candidates(peer);
+    let health = state::addr_health_snapshot(state);
+    let cands = candidates(peer, &health);
     if cands.is_empty() {
         anyhow::bail!("no usable address for peer");
     }
-    let control = connect_any(&cands)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let connect_started = Instant::now();
+    let control = match connect_any(&cands).await {
+        Some(s) => s,
+        None => {
+            for a in &cands {
+                state::mark_addr_failure(state, *a);
+            }
+            anyhow::bail!("cannot connect to peer");
+        }
+    };
     let control_addr = control
         .peer_addr()
         .map(net::canonical_socket_addr)
         .unwrap_or(cands[0]);
+    state::mark_addr_success(
+        state,
+        control_addr,
+        connect_started.elapsed().as_millis() as u64,
+    );
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let mut w = tokio::io::BufWriter::new(w);
@@ -973,18 +1034,35 @@ async fn do_send(
     room: &str,
     room_msg_id: &str,
     cancel: &Arc<AtomicBool>,
+    used_addr: &Arc<std::sync::Mutex<Option<SocketAddr>>>,
 ) -> anyhow::Result<()> {
-    let cands = candidates(peer);
+    let health = state::addr_health_snapshot(state);
+    let cands = candidates(peer, &health);
     if cands.is_empty() {
         anyhow::bail!("no usable address for peer");
     }
-    let control = connect_any_cancel(&cands, cancel)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let connect_started = Instant::now();
+    let control = match connect_any_cancel(&cands, cancel).await? {
+        Some(s) => s,
+        None => {
+            for a in &cands {
+                state::mark_addr_failure(state, *a);
+            }
+            anyhow::bail!("cannot connect to peer");
+        }
+    };
     let control_addr = control
         .peer_addr()
         .map(net::canonical_socket_addr)
         .unwrap_or(cands[0]);
+    if let Ok(mut slot) = used_addr.lock() {
+        *slot = Some(control_addr);
+    }
+    state::mark_addr_success(
+        state,
+        control_addr,
+        connect_started.elapsed().as_millis() as u64,
+    );
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let mut w = tokio::io::BufWriter::new(w);
@@ -1463,7 +1541,7 @@ mod tests {
             "bad",
             "",
         ]);
-        let c = candidates(&peer);
+        let c = candidates(&peer, &HashMap::new());
         assert_eq!(c.len(), 3);
         assert!(c.contains(&SocketAddr::from(([192, 168, 1, 5], 53319))));
         assert!(c.contains(&SocketAddr::from(([10, 0, 0, 5], 53319))));
@@ -1474,8 +1552,37 @@ mod tests {
     fn candidates_are_empty_for_zero_port_or_no_valid_address() {
         let mut peer = peer_with(&["192.168.1.5"]);
         peer.endpoint.tcp_port = 0;
-        assert!(candidates(&peer).is_empty());
+        assert!(candidates(&peer, &HashMap::new()).is_empty());
         let peer = peer_with(&["224.0.0.1", "not-an-ip"]);
-        assert!(candidates(&peer).is_empty());
+        assert!(candidates(&peer, &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn recently_failed_address_is_demoted_for_failover() {
+        let peer = peer_with(&["192.168.1.5", "10.0.0.5"]);
+        let a = SocketAddr::from(([192, 168, 1, 5], 53319));
+        let b = SocketAddr::from(([10, 0, 0, 5], 53319));
+        let mut health = HashMap::new();
+        health.insert(
+            state::addr_health_key(a),
+            state::AddrHealth {
+                last_failure: crate::state::now_ms(),
+                fail_count: 1,
+                ..Default::default()
+            },
+        );
+        let c = candidates(&peer, &health);
+        assert_eq!(c, vec![b]);
+        // Once the address succeeds again it comes back into rotation.
+        health.insert(
+            state::addr_health_key(a),
+            state::AddrHealth {
+                last_success: crate::state::now_ms(),
+                ..Default::default()
+            },
+        );
+        let c = candidates(&peer, &health);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0], a);
     }
 }

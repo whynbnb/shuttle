@@ -1319,6 +1319,7 @@ mod tests {
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),
             peers: RwLock::new(HashMap::new()),
+            addr_health: std::sync::Mutex::new(HashMap::new()),
             transfers: RwLock::new(HashMap::new()),
             progress: RwLock::new(HashMap::new()),
             active_recv: RwLock::new(HashMap::new()),

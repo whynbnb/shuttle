@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -134,6 +135,25 @@ pub struct ManualPeer {
     pub address: String,
     #[serde(default = "crate::protocol::default_discovery_port")]
     pub discovery_port: u16,
+}
+
+/// Remembered success/failure recency for a connectable peer address. Used to
+/// demote recently failed paths so retries fail over to other interfaces/IPs.
+#[derive(Clone, Debug, Default)]
+pub struct AddrHealth {
+    pub last_success: u64,
+    pub last_failure: u64,
+    pub fail_count: u32,
+    pub rtt_ms: u64,
+}
+
+const ADDR_FAIL_COOLDOWN_MS: u64 = 20_000;
+
+impl AddrHealth {
+    pub fn recently_failed(&self, now: u64) -> bool {
+        self.last_failure > self.last_success
+            && now.saturating_sub(self.last_failure) < ADDR_FAIL_COOLDOWN_MS
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -307,6 +327,7 @@ pub struct AppState {
     pub outbox: std::sync::Mutex<Vec<OutboxJob>>,
     pub manual_peers: std::sync::Mutex<Vec<ManualPeer>>,
     pub peers: RwLock<HashMap<String, Peer>>,
+    pub addr_health: std::sync::Mutex<HashMap<String, AddrHealth>>,
     pub transfers: RwLock<HashMap<String, TransferInfo>>,
     pub progress: RwLock<HashMap<String, Arc<TransferProgress>>>,
     pub active_recv: RwLock<HashMap<String, Arc<ActiveRecv>>>,
@@ -457,6 +478,7 @@ pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>
         outbox: std::sync::Mutex::new(outbox),
         manual_peers: std::sync::Mutex::new(manual_peers),
         peers: RwLock::new(HashMap::new()),
+        addr_health: std::sync::Mutex::new(HashMap::new()),
         transfers: RwLock::new(HashMap::new()),
         progress: RwLock::new(HashMap::new()),
         active_recv: RwLock::new(HashMap::new()),
@@ -630,6 +652,39 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
         state.peer_notify.notify_one();
     }
     changed
+}
+
+pub fn addr_health_key(addr: SocketAddr) -> String {
+    format!("{}|{}", net::socket_ip_string(addr), addr.port())
+}
+
+pub fn mark_addr_success(state: &Arc<AppState>, addr: SocketAddr, rtt_ms: u64) {
+    if let Ok(mut map) = state.addr_health.lock() {
+        let entry = map.entry(addr_health_key(addr)).or_default();
+        entry.last_success = now_ms();
+        entry.fail_count = 0;
+        entry.rtt_ms = rtt_ms;
+        if map.len() > 256 {
+            let cutoff = now_ms().saturating_sub(300_000);
+            map.retain(|_, h| h.last_success.max(h.last_failure) >= cutoff);
+        }
+    }
+}
+
+pub fn mark_addr_failure(state: &Arc<AppState>, addr: SocketAddr) {
+    if let Ok(mut map) = state.addr_health.lock() {
+        let entry = map.entry(addr_health_key(addr)).or_default();
+        entry.last_failure = now_ms();
+        entry.fail_count = entry.fail_count.saturating_add(1);
+    }
+}
+
+pub fn addr_health_snapshot(state: &Arc<AppState>) -> HashMap<String, AddrHealth> {
+    state
+        .addr_health
+        .lock()
+        .map(|map| map.clone())
+        .unwrap_or_default()
 }
 
 pub async fn peer_snapshot(state: &Arc<AppState>) -> Vec<PeerInfo> {

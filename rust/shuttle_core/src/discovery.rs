@@ -599,6 +599,7 @@ mod tests {
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),
             peers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            addr_health: std::sync::Mutex::new(std::collections::HashMap::new()),
             transfers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             progress: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             active_recv: tokio::sync::RwLock::new(std::collections::HashMap::new()),
