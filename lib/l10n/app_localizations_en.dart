@@ -393,4 +393,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get paused => 'Paused';
+
+  @override
+  String get pairDevices => 'Pair with QR';
+
+  @override
+  String get qrHint =>
+      'Have the other device scan this code from \"Pair with QR\", or scan theirs below.';
+
+  @override
+  String get scanQrCode => 'Scan QR code';
+
+  @override
+  String get noLocalAddresses => 'No usable local addresses';
+
+  @override
+  String get qrInvalid => 'Unrecognized QR code';
+
+  @override
+  String get qrScanning => 'Align the QR code within the frame';
+
+  @override
+  String pairAdded(int count) {
+    return 'Added $count address(es)';
+  }
 }

@@ -583,6 +583,13 @@ pub extern "C" fn shuttle_delete_room_message(payload_json: *const c_char) -> *m
 /// Manually add a peer address (IP or IP:port) to probe over unicast.
 /// `payload_json` = `{"address":"192.168.1.5"}` or `{"address":"192.168.1.5:53318"}`.
 /// Returns `{"ok":true,"address":"...","port":53318}` or `{"ok":false,"error":"..."}`.
+/// Return the local interface addresses for QR pairing display.
+/// `{"addresses":["192.168.1.5","10.0.0.5"]}`.
+#[no_mangle]
+pub extern "C" fn shuttle_local_addresses() -> *mut c_char {
+    to_c_string(serde_json::json!({ "addresses": net::local_addresses() }).to_string())
+}
+
 #[no_mangle]
 pub extern "C" fn shuttle_add_peer(payload_json: *const c_char) -> *mut c_char {
     let json = unsafe { cstr_to_string(payload_json) };

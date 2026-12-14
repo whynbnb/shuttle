@@ -127,5 +127,14 @@
 
   "pause": "暂停",
   "resume": "继续",
-  "paused": "已暂停"
+  "paused": "已暂停",
+
+  "pairDevices": "扫码配对",
+  "qrHint": "让对方在「扫码配对」中扫描此码，或点击下方按钮扫描对方的二维码。",
+  "scanQrCode": "扫描二维码",
+  "noLocalAddresses": "暂无可用局域网地址",
+  "qrInvalid": "无法识别该二维码",
+  "qrScanning": "将二维码放入框内",
+  "pairAdded": "已添加 {count} 个地址",
+  "@pairAdded": { "placeholders": { "count": { "type": "int" } } }
 }

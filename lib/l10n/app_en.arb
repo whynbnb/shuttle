@@ -164,5 +164,14 @@
 
   "pause": "Pause",
   "resume": "Resume",
-  "paused": "Paused"
+  "paused": "Paused",
+
+  "pairDevices": "Pair with QR",
+  "qrHint": "Have the other device scan this code from \"Pair with QR\", or scan theirs below.",
+  "scanQrCode": "Scan QR code",
+  "noLocalAddresses": "No usable local addresses",
+  "qrInvalid": "Unrecognized QR code",
+  "qrScanning": "Align the QR code within the frame",
+  "pairAdded": "Added {count} address(es)",
+  "@pairAdded": { "placeholders": { "count": { "type": "int" } } }
 }

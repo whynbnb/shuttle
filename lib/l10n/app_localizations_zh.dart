@@ -382,4 +382,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get paused => '已暂停';
+
+  @override
+  String get pairDevices => '扫码配对';
+
+  @override
+  String get qrHint => '让对方在「扫码配对」中扫描此码，或点击下方按钮扫描对方的二维码。';
+
+  @override
+  String get scanQrCode => '扫描二维码';
+
+  @override
+  String get noLocalAddresses => '暂无可用局域网地址';
+
+  @override
+  String get qrInvalid => '无法识别该二维码';
+
+  @override
+  String get qrScanning => '将二维码放入框内';
+
+  @override
+  String pairAdded(int count) {
+    return '已添加 $count 个地址';
+  }
 }

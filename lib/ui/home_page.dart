@@ -7,6 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import 'actions.dart';
 import 'brand.dart';
+import 'pairing_dialog.dart';
 import 'chat_room_page.dart';
 import 'device_card.dart';
 import 'settings_sheet.dart';
@@ -159,6 +160,11 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: AppLocalizations.of(context).pairDevices,
+            onPressed: () => showPairingDialog(context, state),
+            icon: const Icon(Icons.qr_code_2),
+          ),
           IconButton(
             tooltip: _chatRoomTooltip(context, state),
             onPressed: () => Navigator.of(context).push(

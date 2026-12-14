@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shuttle/bridge/models.dart';
 import 'package:shuttle/l10n/app_localizations.dart';
+import 'package:shuttle/pairing.dart';
 import 'package:shuttle/state/app_state.dart';
 import 'package:shuttle/ui/settings_sheet.dart';
 
@@ -181,6 +182,40 @@ void main() {
     expect(restored.roomMsgId, 'm1');
     expect(restored.files.single.name, 'a.txt');
     expect(restored.files.single.done, 50);
+  });
+
+  test('pairing payload roundtrips and validates', () {
+    final raw = encodePairingPayload(
+      addresses: ['192.168.1.5', '10.0.0.5', '192.168.1.5'],
+      port: 53318,
+      name: 'Laptop',
+      room: 'team',
+    );
+    final parsed = parsePairingPayload(raw);
+    expect(parsed, isNotNull);
+    expect(parsed!.addresses, ['192.168.1.5', '10.0.0.5']);
+    expect(parsed.port, 53318);
+    expect(parsed.name, 'Laptop');
+    expect(parsed.room, 'team');
+    expect(parsePairingPayload('not json'), isNull);
+    expect(
+      parsePairingPayload('{"t":"other","v":1,"addresses":["1.2.3.4"]}'),
+      isNull,
+    );
+    expect(
+      parsePairingPayload(
+        '{"t":"shuttle-pair","v":1,"addresses":[],"port":53318}',
+      ),
+      isNull,
+    );
+    expect(
+      parsePairingPayload(
+        '{"t":"shuttle-pair","v":1,"addresses":["1.2.3.4"],"port":0}',
+      ),
+      isNull,
+    );
+    expect(addressWithPort('192.168.1.5', 53318), '192.168.1.5:53318');
+    expect(addressWithPort('fe80::1', 53318), '[fe80::1]:53318');
   });
 
   test('room history export writes a readable text file', () {

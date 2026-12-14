@@ -769,6 +769,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Paused'**
   String get paused;
+
+  /// No description provided for @pairDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair with QR'**
+  String get pairDevices;
+
+  /// No description provided for @qrHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Have the other device scan this code from \"Pair with QR\", or scan theirs below.'**
+  String get qrHint;
+
+  /// No description provided for @scanQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR code'**
+  String get scanQrCode;
+
+  /// No description provided for @noLocalAddresses.
+  ///
+  /// In en, this message translates to:
+  /// **'No usable local addresses'**
+  String get noLocalAddresses;
+
+  /// No description provided for @qrInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Unrecognized QR code'**
+  String get qrInvalid;
+
+  /// No description provided for @qrScanning.
+  ///
+  /// In en, this message translates to:
+  /// **'Align the QR code within the frame'**
+  String get qrScanning;
+
+  /// No description provided for @pairAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added {count} address(es)'**
+  String pairAdded(int count);
 }
 
 class _AppLocalizationsDelegate

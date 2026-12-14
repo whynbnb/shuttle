@@ -286,6 +286,8 @@ class AppState extends ChangeNotifier {
     _core?.setConfig(_buildConfig());
   }
 
+  List<String> get localAddresses => _core?.getLocalAddresses() ?? const [];
+
   bool isTrustedDevice(String id) => trustedDevices.containsKey(id);
 
   Future<void> setTrustedDevice(String id, String name, bool trusted) async {

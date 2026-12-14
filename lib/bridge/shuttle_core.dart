@@ -86,6 +86,8 @@ class ShuttleCore {
   late final _SendDart _addPeer = _lib.lookupFunction<_SendC, _SendDart>(
     'shuttle_add_peer',
   );
+  late final _NoArgJsonDart _localAddresses = _lib
+      .lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_local_addresses');
   late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>(
     'shuttle_string_free',
   );
@@ -295,6 +297,23 @@ class ShuttleCore {
   }
 
   bool scanNow() => _scanNow() == 0;
+
+  List<String> getLocalAddresses() {
+    final res = _localAddresses();
+    if (res == nullptr) return const [];
+    final raw = res.toDartString();
+    _free(res);
+    try {
+      final decoded = _decoder.convert(raw);
+      if (decoded is Map<String, dynamic>) {
+        return ((decoded['addresses'] as List?) ?? [])
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
 
   Map<String, dynamic> addPeer(String address) {
     final payload = jsonEncode({'address': address});
