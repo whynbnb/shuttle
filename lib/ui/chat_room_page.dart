@@ -476,6 +476,15 @@ class _TextBody extends StatelessWidget {
             color: isError ? scheme.error : scheme.onSurface,
           ),
         ),
+        if (message.status == 'waiting') ...[
+          const SizedBox(height: 3),
+          Text(
+            AppLocalizations.of(context).waitingForPeer,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
         if (isError && message.error != null && message.error!.isNotEmpty) ...[
           const SizedBox(height: 3),
           Text(

@@ -274,6 +274,16 @@ pub struct TextInfo {
     pub room: String,
 }
 
+/// A room text message waiting to be delivered to one room member. Persisted
+/// so temporary disconnects and app restarts do not lose the message.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct TextOutboxJob {
+    pub msg_id: String,
+    pub room: String,
+    pub text: String,
+    pub target_id: String,
+}
+
 /// A room file delivery job persisted so it survives app restarts and can be
 /// resumed after a temporary network disconnect.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -355,6 +365,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub config: RwLock<Config>,
     pub outbox: std::sync::Mutex<Vec<OutboxJob>>,
+    pub text_outbox: std::sync::Mutex<Vec<TextOutboxJob>>,
     pub manual_peers: std::sync::Mutex<Vec<ManualPeer>>,
     pub peers: RwLock<HashMap<String, Peer>>,
     pub addr_health: std::sync::Mutex<HashMap<String, AddrHealth>>,
@@ -439,6 +450,74 @@ pub fn outbox_jobs(state: &Arc<AppState>) -> Vec<OutboxJob> {
         .unwrap_or_default()
 }
 
+pub fn text_outbox_path(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("room_text_outbox.json")
+}
+
+fn load_text_outbox(data_dir: &std::path::Path) -> Vec<TextOutboxJob> {
+    std::fs::read_to_string(text_outbox_path(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<TextOutboxJob>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn persist_text_outbox(data_dir: &std::path::Path, jobs: &[TextOutboxJob]) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let tmp = data_dir.join("room_text_outbox.json.tmp");
+    if let Ok(s) = serde_json::to_string(jobs) {
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(&tmp, text_outbox_path(data_dir));
+        }
+    }
+}
+
+pub fn text_outbox_upsert(state: &Arc<AppState>, job: TextOutboxJob) {
+    if let Ok(mut jobs) = state.text_outbox.lock() {
+        jobs.retain(|j| !(j.msg_id == job.msg_id && j.target_id == job.target_id));
+        jobs.push(job);
+        persist_text_outbox(&state.data_dir, &jobs);
+    }
+}
+
+pub fn text_outbox_remove(state: &Arc<AppState>, msg_id: &str, target_id: &str) {
+    if let Ok(mut jobs) = state.text_outbox.lock() {
+        let before = jobs.len();
+        jobs.retain(|j| !(j.msg_id == msg_id && j.target_id == target_id));
+        if jobs.len() != before {
+            persist_text_outbox(&state.data_dir, &jobs);
+        }
+    }
+}
+
+pub fn text_outbox_remove_message(state: &Arc<AppState>, msg_id: &str) {
+    if let Ok(mut jobs) = state.text_outbox.lock() {
+        let before = jobs.len();
+        jobs.retain(|j| j.msg_id != msg_id);
+        if jobs.len() != before {
+            persist_text_outbox(&state.data_dir, &jobs);
+        }
+    }
+}
+
+pub fn text_outbox_has(state: &Arc<AppState>, msg_id: &str, target_id: &str) -> bool {
+    state
+        .text_outbox
+        .lock()
+        .map(|jobs| {
+            jobs.iter()
+                .any(|j| j.msg_id == msg_id && j.target_id == target_id)
+        })
+        .unwrap_or(false)
+}
+
+pub fn text_outbox_jobs(state: &Arc<AppState>) -> Vec<TextOutboxJob> {
+    state
+        .text_outbox
+        .lock()
+        .map(|jobs| jobs.clone())
+        .unwrap_or_default()
+}
+
 fn manual_peers_path(data_dir: &std::path::Path) -> PathBuf {
     data_dir.join("manual_peers.json")
 }
@@ -500,12 +579,14 @@ pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>
     let data_dir = cfg.data_path();
     let device_id = load_or_create_identity(&data_dir);
     let outbox = load_outbox(&data_dir);
+    let text_outbox = load_text_outbox(&data_dir);
     let manual_peers = load_manual_peers(&data_dir);
     let state = Arc::new(AppState {
         device_id,
         data_dir,
         config: RwLock::new(cfg),
         outbox: std::sync::Mutex::new(outbox),
+        text_outbox: std::sync::Mutex::new(text_outbox),
         manual_peers: std::sync::Mutex::new(manual_peers),
         peers: RwLock::new(HashMap::new()),
         addr_health: std::sync::Mutex::new(HashMap::new()),
@@ -877,6 +958,20 @@ mod tests {
         ];
         let clean = normalize_trusted_devices(&raw);
         assert_eq!(clean, vec!["peer-1".to_string(), "peer-2".to_string()]);
+    }
+
+    #[test]
+    fn text_outbox_persists_across_reloads() {
+        let dir = std::env::temp_dir().join(format!("shuttle_text_outbox_test_{}", new_id()));
+        let jobs = vec![TextOutboxJob {
+            msg_id: "m1".into(),
+            room: "team".into(),
+            text: "hello offline".into(),
+            target_id: "peer-1".into(),
+        }];
+        persist_text_outbox(&dir, &jobs);
+        assert_eq!(load_text_outbox(&dir), jobs);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

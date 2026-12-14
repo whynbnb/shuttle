@@ -672,72 +672,64 @@ pub async fn send_text(
     }
 }
 
-/// Broadcast a room text message concurrently to the targeted room members and
-/// emit a single `Text` event carrying the room name.
-pub async fn send_room_text(
+/// Reliable per-target room text delivery. The job stays in
+/// `room_text_outbox.json` until the peer is online and accepts the message,
+/// so temporary disconnects and app restarts retry automatically. The receiver
+/// deduplicates by message id, making retries idempotent.
+pub async fn send_room_text_reliable(
     state: Arc<AppState>,
     id: String,
     room: String,
     text: String,
-    target_ids: Vec<String>,
+    target_id: String,
 ) -> anyhow::Result<()> {
-    let mut set = JoinSet::new();
-    for target in target_ids {
-        let st = state.clone();
-        let id = id.clone();
-        let room = room.clone();
-        let text = text.clone();
-        set.spawn(async move {
-            let peer = {
-                let peers = st.peers.read().await;
-                peers.get(&target).cloned()
-            };
-            match peer {
-                Some(p) if p.online() => do_send_text(&st, &id, &p, &text, &room).await,
-                Some(_) => Err(anyhow::anyhow!("device offline")),
-                None => Err(anyhow::anyhow!("device not found")),
-            }
-        });
-    }
-
-    let mut success = 0usize;
-    let mut last_err: Option<String> = None;
-    while let Some(res) = set.join_next().await {
-        match res {
-            Ok(Ok(())) => success += 1,
-            Ok(Err(e)) => last_err = Some(e.to_string()),
-            Err(e) => last_err = Some(e.to_string()),
+    loop {
+        if !state::text_outbox_has(&state, &id, &target_id) {
+            return Ok(());
         }
+        let peer = {
+            let peers = state.peers.read().await;
+            peers.get(&target_id).cloned()
+        };
+        if let Some(p) = peer {
+            if p.online() && p.endpoint.room == room {
+                if !supports_capability(&p.endpoint.capabilities, CAP_TEXT) {
+                    state::text_outbox_remove(&state, &id, &target_id);
+                    return Ok(());
+                }
+                match do_send_text(&state, &id, &p, &text, &room).await {
+                    Ok(()) => {
+                        state::text_outbox_remove(&state, &id, &target_id);
+                        state::emit(
+                            &state,
+                            state::Event::Text {
+                                text: TextInfo {
+                                    id,
+                                    direction: "send".into(),
+                                    peer_id: target_id,
+                                    peer_name: p.endpoint.device_name,
+                                    status: "sent".into(),
+                                    text,
+                                    error: None,
+                                    at: now_ms(),
+                                    room,
+                                },
+                            },
+                        );
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        if msg.contains("does not support text") || msg.contains("too large") {
+                            state::text_outbox_remove(&state, &id, &target_id);
+                            return Err(e);
+                        }
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    let (status, error) = if success > 0 {
-        ("sent".to_string(), None)
-    } else {
-        (
-            "error".to_string(),
-            Some(
-                last_err
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "no online devices in room".into()),
-            ),
-        )
-    };
-    state::emit(
-        &state,
-        state::Event::Text {
-            text: TextInfo {
-                id,
-                direction: "send".into(),
-                peer_id: String::new(),
-                peer_name: room.clone(),
-                status,
-                text,
-                error,
-                at: now_ms(),
-                room,
-            },
-        },
-    );
-    Ok(())
 }
 
 async fn do_send_text(

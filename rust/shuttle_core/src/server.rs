@@ -1353,6 +1353,7 @@ mod tests {
                 max_receive_bytes: 0,
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
+            text_outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),
             peers: RwLock::new(HashMap::new()),
             addr_health: std::sync::Mutex::new(HashMap::new()),

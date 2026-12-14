@@ -90,6 +90,22 @@ async fn start_all(
             }
         });
     }
+    for job in state::text_outbox_jobs(&state) {
+        let st = state.clone();
+        spawn_tracked(async move {
+            if let Err(e) = sender::send_room_text_reliable(
+                st,
+                job.msg_id,
+                job.room,
+                job.text,
+                job.target_id,
+            )
+            .await
+            {
+                eprintln!("[shuttle] resume room text error: {e}");
+            }
+        });
+    }
     // Keep all child tasks alive together; aborting this supervisor drops the
     // JoinSet, which aborts every child task and releases all sockets.
     while let Some(res) = tasks.join_next().await {
@@ -351,11 +367,7 @@ pub extern "C" fn shuttle_send_room_text(payload_json: *const c_char) -> *mut c_
             let peers = st.peers.read().await;
             peers
                 .values()
-                .filter(|p| {
-                    p.online()
-                        && p.endpoint.device_id != st.device_id
-                        && p.endpoint.room == room
-                })
+                .filter(|p| p.endpoint.device_id != st.device_id && p.endpoint.room == room)
                 .map(|p| p.endpoint.device_id.clone())
                 .collect::<Vec<_>>()
         })
@@ -366,12 +378,53 @@ pub extern "C" fn shuttle_send_room_text(payload_json: *const c_char) -> *mut c_
         );
     }
     let id = state::new_id();
-    let id_clone = id.clone();
-    spawn_tracked(async move {
-        if let Err(e) = sender::send_room_text(state, id_clone, room, req.text, targets).await {
-            eprintln!("[shuttle] send room text error: {e}");
-        }
-    });
+    // Show the message in the local room timeline immediately; it becomes
+    // "sent" once at least one target accepts it, while unreachable targets
+    // stay in the persistent text outbox.
+    state::emit(
+        &state,
+        state::Event::Text {
+            text: state::TextInfo {
+                id: id.clone(),
+                direction: "send".into(),
+                peer_id: String::new(),
+                peer_name: room.clone(),
+                status: "waiting".into(),
+                text: req.text.clone(),
+                error: None,
+                at: state::now_ms(),
+                room: room.clone(),
+            },
+        },
+    );
+    for target_id in targets {
+        state::text_outbox_upsert(
+            &state,
+            state::TextOutboxJob {
+                msg_id: id.clone(),
+                room: room.clone(),
+                text: req.text.clone(),
+                target_id: target_id.clone(),
+            },
+        );
+        let st = state.clone();
+        let id_clone = id.clone();
+        let room_clone = room.clone();
+        let text_clone = req.text.clone();
+        spawn_tracked(async move {
+            if let Err(e) = sender::send_room_text_reliable(
+                st,
+                id_clone,
+                room_clone,
+                text_clone,
+                target_id,
+            )
+            .await
+            {
+                eprintln!("[shuttle] send room text error: {e}");
+            }
+        });
+    }
     to_c_string(serde_json::json!({ "ok": true, "id": id }).to_string())
 }
 
@@ -500,6 +553,7 @@ pub extern "C" fn shuttle_delete_room_message(payload_json: *const c_char) -> *m
     let Some(state) = state::state() else {
         return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
     };
+    state::text_outbox_remove_message(&state, &msg_id);
     let targets = {
         let st = state.clone();
         let room = room.clone();
