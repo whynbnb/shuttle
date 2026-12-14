@@ -109,6 +109,8 @@ pub struct PeerInfo {
     pub last_seen: u64,
     pub online: bool,
     pub room: String,
+    pub version: u32,
+    pub capabilities: Vec<String>,
 }
 
 impl From<&Peer> for PeerInfo {
@@ -122,6 +124,8 @@ impl From<&Peer> for PeerInfo {
             last_seen: p.last_seen,
             online: p.online(),
             room: p.endpoint.room.clone(),
+            version: p.endpoint.version,
+            capabilities: p.endpoint.capabilities.clone(),
         }
     }
 }
@@ -429,6 +433,7 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
                 || p.endpoint.discovery_port != ep.discovery_port
                 || p.endpoint.version != ep.version
                 || p.endpoint.room != ep.room
+                || p.endpoint.capabilities != ep.capabilities
             {
                 p.endpoint = ep;
                 changed = true;

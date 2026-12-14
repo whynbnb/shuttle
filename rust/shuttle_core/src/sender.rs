@@ -700,6 +700,11 @@ async fn do_send_text(
     text: &str,
     room: &str,
 ) -> anyhow::Result<()> {
+    // Text is an optional feature: never send K_TEXT to a baseline-only peer
+    // that did not advertise it. Core file transfer remains unaffected.
+    if !supports_capability(&peer.endpoint.capabilities, CAP_TEXT) {
+        anyhow::bail!("peer does not support text messages");
+    }
     let cands = candidates(peer);
     if cands.is_empty() {
         anyhow::bail!("no usable address for peer");
@@ -775,7 +780,14 @@ pub async fn send_room_delete(
                 peers.get(&target).cloned()
             };
             match peer {
-                Some(p) if p.online() => do_send_room_delete(&st, &p, &room, &id).await,
+                Some(p) if p.online() => {
+                    // Deletion sync is optional; silently skip peers that do
+                    // not advertise support instead of producing failures.
+                    if !supports_capability(&p.endpoint.capabilities, CAP_ROOM_DELETE) {
+                        return Ok(());
+                    }
+                    do_send_room_delete(&st, &p, &room, &id).await
+                }
                 Some(_) => Err(anyhow::anyhow!("device offline")),
                 None => Err(anyhow::anyhow!("device not found")),
             }
@@ -1255,6 +1267,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
+        capabilities: our_capabilities(),
     }
 }
 

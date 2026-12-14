@@ -622,6 +622,8 @@ pub extern "C" fn shuttle_version() -> *mut c_char {
             "name": "Shuttle",
             "version": env!("CARGO_PKG_VERSION"),
             "protocol": protocol::VERSION,
+            "min_protocol": protocol::MIN_SUPPORTED_VERSION,
+            "capabilities": protocol::our_capabilities(),
         })
         .to_string(),
     )

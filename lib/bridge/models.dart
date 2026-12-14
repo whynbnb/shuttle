@@ -7,6 +7,8 @@ class PeerInfo {
   final int lastSeen;
   final bool online;
   final String room;
+  final int protocolVersion;
+  final List<String> capabilities;
 
   PeerInfo({
     required this.id,
@@ -17,7 +19,11 @@ class PeerInfo {
     required this.lastSeen,
     required this.online,
     this.room = '',
+    this.protocolVersion = 0,
+    this.capabilities = const [],
   });
+
+  bool supportsCapability(String cap) => capabilities.contains(cap);
 
   factory PeerInfo.fromJson(Map<String, dynamic> j) => PeerInfo(
     id: j['id'] as String? ?? '',
@@ -29,6 +35,9 @@ class PeerInfo {
     lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
     online: j['online'] as bool? ?? false,
     room: j['room'] as String? ?? '',
+    protocolVersion: (j['version'] as num?)?.toInt() ?? 0,
+    capabilities:
+        (j['capabilities'] as List?)?.map((e) => e.toString()).toList() ?? [],
   );
 }
 

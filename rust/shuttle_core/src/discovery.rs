@@ -7,7 +7,7 @@ use tokio::net::UdpSocket;
 use tokio::task::JoinSet;
 
 use crate::net;
-use crate::protocol::{Announce, Endpoint, VERSION};
+use crate::protocol::{self, Announce, Endpoint, VERSION};
 use crate::state::{self, emit_peers, upsert_peer, AppState, MULTICAST_V4, MULTICAST_V6};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -21,6 +21,8 @@ struct KnownPeer {
     addresses: Vec<String>,
     #[serde(default = "crate::protocol::default_room")]
     room: String,
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 
 fn known_path(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -71,6 +73,7 @@ fn announce_packet(ep: &Endpoint, reply: bool) -> Vec<u8> {
         discovery_port: ep.discovery_port,
         reply,
         room: ep.room.clone(),
+        capabilities: ep.capabilities.clone(),
     };
     serde_json::to_vec(&a).unwrap_or_default()
 }
@@ -85,6 +88,7 @@ async fn endpoint_of(state: &Arc<AppState>) -> Endpoint {
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
+        capabilities: protocol::our_capabilities(),
     }
 }
 
@@ -173,10 +177,11 @@ async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock
         tcp_port: a.tcp_port,
         discovery_port: a.discovery_port,
         room: if a.room.trim().is_empty() {
-            crate::protocol::default_room()
+            protocol::default_room()
         } else {
             a.room.clone()
         },
+        capabilities: protocol::sanitize_capabilities(&a.capabilities),
     };
     let addr = src.ip().to_canonical().to_string();
     if upsert_peer(state, ep.clone(), addr).await {
@@ -216,6 +221,7 @@ async fn announcer(
             tcp_port: cfg.tcp_port,
             discovery_port: cfg.discovery_port,
             room: cfg.room.clone(),
+            capabilities: protocol::our_capabilities(),
         };
         let pkt = announce_packet(&ep, false);
 
@@ -276,6 +282,7 @@ async fn announcer(
                     discovery_port: p.endpoint.discovery_port,
                     addresses: p.addresses.clone(),
                     room: p.endpoint.room.clone(),
+                    capabilities: p.endpoint.capabilities.clone(),
                 };
                 known_list.retain(|k| k.id != kp.id);
                 known_list.push(kp);

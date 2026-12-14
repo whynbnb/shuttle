@@ -47,6 +47,16 @@ The goal is to fix the two things that hurt LocalSend in practice:
 * **Dedup:** files already present (matching a quick size+head+tail fingerprint)
   are skipped entirely.
 
+## Cross-version compatibility
+
+The cross-version compatibility framework is in place (capability negotiation,
+tolerant JSON decoding and baseline tests), but **the wire protocol is not
+frozen yet** because Shuttle is still pre-1.0. The compatibility baseline will
+be frozen at a formal release (planned around 1.0.0); until then breaking
+protocol changes are still allowed. The draft rules, capability table and
+future freeze/release checklist live in
+[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+
 ## Layout
 
 ```

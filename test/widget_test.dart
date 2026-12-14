@@ -34,6 +34,31 @@ void main() {
     expect(t.isSend, true);
   });
 
+  test('PeerInfo parses compatibility fields and tolerates legacy JSON', () {
+    final modern = PeerInfo.fromJson({
+      'id': 'p1',
+      'name': 'Peer',
+      'platform': 'linux',
+      'tcp_port': 53319,
+      'addresses': ['127.0.0.1'],
+      'version': 1,
+      'capabilities': ['text', 'room_delete', 'future_cap'],
+    });
+    expect(modern.protocolVersion, 1);
+    expect(modern.supportsCapability('text'), isTrue);
+    expect(modern.supportsCapability('unknown'), isFalse);
+
+    final legacy = PeerInfo.fromJson({
+      'id': 'old',
+      'name': 'Old',
+      'tcp_port': 53319,
+      'addresses': ['127.0.0.1'],
+    });
+    expect(legacy.protocolVersion, 0);
+    expect(legacy.capabilities, isEmpty);
+    expect(legacy.room, '');
+  });
+
   test('room message delete updates local history counts', () {
     final state = AppState();
     state.room = 'team';

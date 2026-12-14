@@ -102,6 +102,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
+        capabilities: our_capabilities(),
     }
 }
 
@@ -116,7 +117,7 @@ async fn handle_control(
     payload: Vec<u8>,
     addr: SocketAddr,
 ) -> anyhow::Result<()> {
-    let hello: Endpoint = match serde_json::from_slice(&payload) {
+    let mut hello: Endpoint = match serde_json::from_slice(&payload) {
         Ok(h) => h,
         Err(_) => {
             let _ = write_json(
@@ -143,6 +144,21 @@ async fn handle_control(
         .await;
         return Ok(());
     }
+    // Tolerate legacy/future peers: normalize optional fields instead of
+    // rejecting, and ignore unknown capabilities.
+    hello.capabilities = sanitize_capabilities(&hello.capabilities);
+    if hello.device_name.trim().is_empty() {
+        hello.device_name = "Unknown".into();
+    }
+    if hello.room.trim().is_empty() {
+        hello.room = default_room();
+    }
+    if hello.version == 0 {
+        hello.version = VERSION;
+    }
+    // v1 remains the session baseline even if a peer advertises a newer
+    // protocol; optional features are negotiated via capabilities instead.
+    let _session_protocol = negotiated_version(VERSION, hello.version);
     let peer_ip = addr.ip().to_canonical().to_string();
 
     // Incoming TCP proves the sender is reachable -> register/liveness it.
@@ -673,6 +689,8 @@ async fn ask_user(
                 last_seen: now_ms(),
                 online: true,
                 room: hello.room.clone(),
+                version: hello.version,
+                capabilities: hello.capabilities.clone(),
             },
             files,
             total_bytes: total,
@@ -1354,6 +1372,212 @@ mod tests {
             quick: "q2".into(),
         });
         assert!(validate_manifest(&dup).is_err());
+    }
+
+    #[tokio::test]
+    async fn legacy_baseline_peer_can_send_file_without_capabilities() {
+        use tokio::io::{BufReader, BufWriter};
+
+        let root = std::env::temp_dir().join(format!("shuttle_srv_compat_{}", state::new_id()));
+        let data_dir = root.join("data");
+        let dl = root.join("dl");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        let source = root.join("source.txt");
+        let content = b"hello";
+        std::fs::write(&source, content).unwrap();
+        let quick = net::quick_hash(&source).unwrap();
+        let state = test_state(&data_dir, &dl);
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let st = state.clone();
+        let server = tokio::spawn(async move {
+            let (s1, p1) = listener.accept().await.unwrap();
+            let st1 = st.clone();
+            let h1 = tokio::spawn(async move {
+                let _ = handle_conn(st1, s1, p1).await;
+            });
+            let (s2, p2) = listener.accept().await.unwrap();
+            let st2 = st.clone();
+            let h2 = tokio::spawn(async move {
+                let _ = handle_conn(st2, s2, p2).await;
+            });
+            let _ = h1.await;
+            let _ = h2.await;
+        });
+
+        // Wire-format fixture for a protocol v1 baseline peer: no
+        // capabilities, no room/discovery_port, and an unknown future field.
+        let control = TcpStream::connect(addr).await.unwrap();
+        let (r, w) = control.into_split();
+        let mut r = BufReader::new(r);
+        let mut w = BufWriter::new(w);
+        write_json(
+            &mut w,
+            K_HELLO,
+            &serde_json::json!({
+                "device_id": "legacy-peer",
+                "device_name": "Legacy Peer",
+                "platform": "linux",
+                "version": 1,
+                "tcp_port": 1,
+                "future_field": {"ignored": true}
+            }),
+        )
+        .await
+        .unwrap();
+        let (kind, payload) = read_frame(&mut r).await.unwrap();
+        assert_eq!(kind, K_HELLO_ACK);
+        let ack: Endpoint = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(ack.version, VERSION);
+        assert!(supports_capability(&ack.capabilities, CAP_TEXT));
+
+        write_json(
+            &mut w,
+            K_MANIFEST,
+            &serde_json::json!({
+                "transfer_id": "legacy-transfer",
+                "files": [{
+                    "id": 0,
+                    "name": "legacy.txt",
+                    "rel": "legacy.txt",
+                    "size": content.len(),
+                    "mtime": 0,
+                    "quick": quick
+                }],
+                "future_manifest_field": [1, 2, 3]
+            }),
+        )
+        .await
+        .unwrap();
+        let (kind, payload) = read_frame(&mut r).await.unwrap();
+        assert_eq!(kind, K_NEED);
+        let need: Need = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(need.ranges.len(), 1);
+        assert_eq!(need.ranges[0].len, content.len() as u64);
+
+        let data = TcpStream::connect(addr).await.unwrap();
+        let (dr, dw) = data.into_split();
+        let mut dr = BufReader::new(dr);
+        let mut dw = BufWriter::new(dw);
+        write_json(
+            &mut dw,
+            K_DATA_HELLO,
+            &DataHello {
+                transfer_id: "legacy-transfer".into(),
+                index: 0,
+            },
+        )
+        .await
+        .unwrap();
+        let hash = net::hash_bytes(content);
+        write_json(
+            &mut dw,
+            K_CHUNK,
+            &ChunkHead {
+                transfer_id: "legacy-transfer".into(),
+                file: 0,
+                offset: 0,
+                len: content.len() as u64,
+                hash,
+            },
+        )
+        .await
+        .unwrap();
+        dw.write_all(content).await.unwrap();
+        dw.flush().await.unwrap();
+        let (kind, payload) = read_frame(&mut dr).await.unwrap();
+        assert_eq!(kind, K_CHUNK_ACK);
+        let ack: ChunkAck = serde_json::from_slice(&payload).unwrap();
+        assert!(ack.ok, "{}", ack.err);
+        drop(dw);
+        drop(dr);
+
+        write_json(
+            &mut w,
+            K_COMPLETE,
+            &Complete {
+                transfer_id: "legacy-transfer".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let (kind, payload) = read_frame(&mut r).await.unwrap();
+        assert_eq!(kind, K_DONE);
+        let done: Done = serde_json::from_slice(&payload).unwrap();
+        assert!(done.ok, "{}", done.err);
+        drop(w);
+        drop(r);
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+
+        let received = dl.join("legacy.txt");
+        assert_eq!(std::fs::read(&received).unwrap(), content);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn future_protocol_version_peer_is_accepted() {
+        use tokio::io::{BufReader, BufWriter};
+
+        let root = std::env::temp_dir().join(format!("shuttle_srv_future_{}", state::new_id()));
+        let data_dir = root.join("data");
+        let dl = root.join("dl");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        let state = test_state(&data_dir, &dl);
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let st = state.clone();
+        let server = tokio::spawn(async move {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let _ = handle_conn(st, stream, peer).await;
+        });
+        let control = TcpStream::connect(addr).await.unwrap();
+        let (r, w) = control.into_split();
+        let mut r = BufReader::new(r);
+        let mut w = BufWriter::new(w);
+        write_json(
+            &mut w,
+            K_HELLO,
+            &serde_json::json!({
+                "device_id": "future-peer",
+                "device_name": "Future Peer",
+                "platform": "android",
+                "version": 99,
+                "tcp_port": 1,
+                "room": "shuttle",
+                "capabilities": ["text", "totally_new_feature"]
+            }),
+        )
+        .await
+        .unwrap();
+        let (kind, payload) = read_frame(&mut r).await.unwrap();
+        assert_eq!(kind, K_HELLO_ACK);
+        let ack: Endpoint = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(ack.version, VERSION);
+
+        write_json(
+            &mut w,
+            K_TEXT,
+            &serde_json::json!({
+                "id": "m-future",
+                "text": "hello from the future",
+                "room": "",
+                "new_text_field": 42
+            }),
+        )
+        .await
+        .unwrap();
+        let (kind, payload) = read_frame(&mut r).await.unwrap();
+        assert_eq!(kind, K_DONE);
+        let done: Done = serde_json::from_slice(&payload).unwrap();
+        assert!(done.ok, "{}", done.err);
+        drop(w);
+        drop(r);
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
