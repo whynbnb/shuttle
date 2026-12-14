@@ -144,6 +144,43 @@ void main() {
     expect(p.room, 'team');
   });
 
+  test('TransferInfo survives history JSON roundtrip', () {
+    final t = TransferInfo(
+      id: 't1',
+      direction: 'send',
+      peerId: 'p1',
+      peerName: 'Peer',
+      status: 'error',
+      totalBytes: 100,
+      doneBytes: 50,
+      speed: 0,
+      files: [
+        TransferFileInfo(
+          id: 0,
+          name: 'a.txt',
+          size: 100,
+          done: 50,
+          path: '/tmp/a.txt',
+          status: 'active',
+        ),
+      ],
+      error: 'connection lost',
+      startedAt: 10,
+      finishedAt: 20,
+      room: 'team',
+      roomMsgId: 'm1',
+    );
+    final restored = TransferInfo.fromJson(t.toJson());
+    expect(restored.id, 't1');
+    expect(restored.peerName, 'Peer');
+    expect(restored.status, 'error');
+    expect(restored.error, 'connection lost');
+    expect(restored.room, 'team');
+    expect(restored.roomMsgId, 'm1');
+    expect(restored.files.single.name, 'a.txt');
+    expect(restored.files.single.done, 50);
+  });
+
   test('PeerInfo parses core JSON', () {
     final p = PeerInfo.fromJson({
       'id': 'abc',

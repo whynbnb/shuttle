@@ -98,5 +98,10 @@
   "addDeviceRequested": "已向 {address} 发送探测",
   "@addDeviceRequested": {"placeholders": {"address": {"type": "String"}}},
   "addDeviceInvalid": "地址无效",
-  "add": "添加"
+  "add": "添加",
+
+  "clearHistory": "清空传输记录",
+  "retry": "重试",
+  "transferInterrupted": "传输已中断",
+  "openFile": "打开文件"
 }

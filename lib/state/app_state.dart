@@ -66,6 +66,8 @@ class AppState extends ChangeNotifier {
   IncomingRequest? get incoming =>
       _incomingQueue.isEmpty ? null : _incomingQueue.first;
   Timer? _roomPersistTimer;
+  Timer? _transferPersistTimer;
+  final Map<String, List<String>> _transferSources = {};
   final Set<String> _unreadRoomKeys = {};
   final Set<String> _deletedRoomKeys = {};
   String? _visibleRoom;
@@ -195,6 +197,7 @@ class AppState extends ChangeNotifier {
           : 'shuttle';
       _dataDir = '${support.path}/shuttle';
       _loadRoomMessages();
+      _loadTransferHistory();
 
       _core = ShuttleCore.load();
       _sub = _core!.events.listen(_onEvent);
@@ -208,9 +211,18 @@ class AppState extends ChangeNotifier {
         peers
           ..clear()
           ..addAll(_core!.getPeers());
-        transfers
-          ..clear()
-          ..addAll(_core!.getTransfers());
+        // Keep persisted history and let any live core snapshots overwrite
+        // matching entries (e.g. resumed room outbox jobs).
+        final live = _core!.getTransfers();
+        for (final t in live) {
+          final i = transfers.indexWhere((x) => x.id == t.id);
+          if (i >= 0) {
+            transfers[i] = t;
+          } else {
+            transfers.add(t);
+          }
+        }
+        transfers.sort((a, b) => b.startedAt.compareTo(a.startedAt));
       }
     } catch (e) {
       fatalError = e.toString();
@@ -312,6 +324,7 @@ class AppState extends ChangeNotifier {
         if (t.room.isNotEmpty) {
           _syncRoomFileFromTransfer(t);
         }
+        _schedulePersistTransferHistory();
         break;
       case 'text':
         final t = TextInfo.fromJson(ev['text'] as Map<String, dynamic>);
@@ -366,6 +379,137 @@ class AppState extends ChangeNotifier {
         if (logs.length > 200) logs.removeRange(200, logs.length);
         break;
     }
+    notifyListeners();
+  }
+
+  void _loadTransferHistory() {
+    if (_dataDir.isEmpty) return;
+    try {
+      final f = File('$_dataDir/transfers_history.json');
+      if (!f.existsSync()) return;
+      final raw = jsonDecode(f.readAsStringSync());
+      List<dynamic> list = const [];
+      Map<String, dynamic> sources = const {};
+      if (raw is List) {
+        list = raw;
+      } else if (raw is Map<String, dynamic>) {
+        list = (raw['transfers'] as List?) ?? const [];
+        final rawSources = raw['sources'];
+        if (rawSources is Map) {
+          sources = Map<String, dynamic>.from(rawSources);
+        }
+      }
+      transfers
+        ..clear()
+        ..addAll(
+          list
+              .whereType<Map<String, dynamic>>()
+              .map((e) => TransferInfo.fromJson(e))
+              .map((t) {
+                // A previous process cannot keep an active transfer alive;
+                // resume-able room outbox jobs will publish a fresh event.
+                if (t.isActive) {
+                  return TransferInfo(
+                    id: t.id,
+                    direction: t.direction,
+                    peerId: t.peerId,
+                    peerName: t.peerName,
+                    status: 'error',
+                    totalBytes: t.totalBytes,
+                    doneBytes: t.doneBytes,
+                    speed: 0,
+                    files: t.files,
+                    error: 'interrupted',
+                    startedAt: t.startedAt,
+                    finishedAt: t.finishedAt > 0
+                        ? t.finishedAt
+                        : DateTime.now().millisecondsSinceEpoch,
+                    room: t.room,
+                    roomMsgId: t.roomMsgId,
+                  );
+                }
+                return t;
+              }),
+        );
+      transfers.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+      if (transfers.length > 200) {
+        transfers.removeRange(200, transfers.length);
+      }
+      for (final entry in sources.entries) {
+        final value = entry.value;
+        if (value is List) {
+          final paths = value.map((e) => e.toString()).toList();
+          if (paths.isNotEmpty) _transferSources[entry.key] = paths;
+        }
+      }
+    } catch (_) {
+      // Ignore a corrupt/missing history file.
+    }
+  }
+
+  void _schedulePersistTransferHistory() {
+    _transferPersistTimer?.cancel();
+    _transferPersistTimer = Timer(const Duration(milliseconds: 300), () {
+      _persistTransferHistory();
+    });
+  }
+
+  void _persistTransferHistory() {
+    if (_dataDir.isEmpty) return;
+    try {
+      final dir = Directory(_dataDir);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final ids = transfers.map((t) => t.id).toSet();
+      _transferSources.removeWhere((id, _) => !ids.contains(id));
+      final payload = jsonEncode({
+        'version': 1,
+        'transfers': transfers.map((t) => t.toJson()).toList(),
+        'sources': _transferSources,
+      });
+      final tmp = File('$_dataDir/transfers_history.json.tmp');
+      tmp.writeAsStringSync(payload, flush: true);
+      tmp.renameSync('$_dataDir/transfers_history.json');
+    } catch (_) {
+      // Persistence is best effort.
+    }
+  }
+
+  bool canRetryTransfer(String transferId) {
+    final t = transfers.where((x) => x.id == transferId).toList();
+    if (t.isEmpty) return false;
+    final tr = t.first;
+    final paths = _transferSources[transferId];
+    return tr.isSend &&
+        tr.isError &&
+        tr.room.isEmpty &&
+        paths != null &&
+        paths.isNotEmpty;
+  }
+
+  bool retryTransfer(String transferId) {
+    if (!canRetryTransfer(transferId)) return false;
+    final tr = transfers.firstWhere((x) => x.id == transferId);
+    final paths = List<String>.from(_transferSources[transferId]!);
+    final id = _core?.send(tr.peerId, paths);
+    if (id == null) {
+      logs.insert(
+        0,
+        LogEntry('error', 'Failed to retry transfer to ${tr.peerId}'),
+      );
+      notifyListeners();
+      return false;
+    }
+    _transferSources[id] = paths;
+    _schedulePersistTransferHistory();
+    notifyListeners();
+    return true;
+  }
+
+  void clearTransferHistory() {
+    transfers.removeWhere((t) => !t.isActive);
+    final activeIds = transfers.map((t) => t.id).toSet();
+    _transferSources.removeWhere((id, _) => !activeIds.contains(id));
+    _persistTransferHistory();
     notifyListeners();
   }
 
@@ -622,7 +766,10 @@ class AppState extends ChangeNotifier {
         LogEntry('error', 'Failed to start transfer to $targetId'),
       );
       notifyListeners();
+      return;
     }
+    _transferSources[id] = List<String>.from(paths);
+    _schedulePersistTransferHistory();
   }
 
   void cancel(String transferId) => _core?.cancel(transferId);
@@ -721,6 +868,8 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _roomPersistTimer?.cancel();
     _persistRoomMessages();
+    _transferPersistTimer?.cancel();
+    _persistTransferHistory();
     _sub?.cancel();
     _core?.dispose();
     _core = null;

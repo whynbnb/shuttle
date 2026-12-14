@@ -49,6 +49,13 @@ class TransfersPanel extends StatelessWidget {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
+              if (transfers.any((t) => !t.isActive))
+                IconButton(
+                  tooltip: l10n.clearHistory,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: state.clearTransferHistory,
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+                ),
             ],
           ),
         ),
@@ -114,7 +121,9 @@ class _TransferCard extends StatelessWidget {
     if (transfer.status == 'cancelled') {
       subtitle = l10n.cancelled;
     } else if (transfer.isError) {
-      subtitle = transfer.error ?? l10n.transferFailed;
+      subtitle = transfer.error == 'interrupted'
+          ? l10n.transferInterrupted
+          : transfer.error ?? l10n.transferFailed;
     } else if (transfer.status == 'waiting') {
       subtitle = l10n.waitingForPeer;
     } else if (transfer.isDone) {
@@ -186,11 +195,27 @@ class _TransferCard extends StatelessWidget {
                     onPressed: () => state.cancel(transfer.id),
                     icon: const Icon(Icons.close, size: 20),
                   )
-                else if (transfer.isDone && !sending)
+                else if (transfer.isDone && !sending) ...[
+                  if (transfer.files.length == 1 &&
+                      transfer.files.first.path.isNotEmpty)
+                    IconButton(
+                      tooltip: l10n.openFile,
+                      onPressed: () => _openFile(context, transfer),
+                      icon: const Icon(Icons.file_open_outlined, size: 20),
+                    ),
                   IconButton(
                     tooltip: l10n.openFolder,
                     onPressed: () => _openFolder(context, transfer),
                     icon: const Icon(Icons.folder_open_outlined, size: 20),
+                  ),
+                ] else if (sending &&
+                    transfer.isError &&
+                    transfer.room.isEmpty &&
+                    state.canRetryTransfer(transfer.id))
+                  IconButton(
+                    tooltip: l10n.retry,
+                    onPressed: () => state.retryTransfer(transfer.id),
+                    icon: const Icon(Icons.refresh, size: 20),
                   )
                 else
                   const SizedBox(width: 8),
@@ -229,6 +254,24 @@ class _TransferCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _openFile(BuildContext context, TransferInfo t) async {
+    final target = t.files.isNotEmpty ? t.files.first.path : null;
+    if (target == null || target.isEmpty) return;
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.file(target),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(target)));
+    }
   }
 
   Future<void> _openFolder(BuildContext context, TransferInfo t) async {

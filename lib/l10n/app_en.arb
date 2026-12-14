@@ -135,5 +135,10 @@
   "addDeviceRequested": "Probing {address}",
   "@addDeviceRequested": {"placeholders": {"address": {"type": "String"}}},
   "addDeviceInvalid": "Invalid address",
-  "add": "Add"
+  "add": "Add",
+
+  "clearHistory": "Clear transfer history",
+  "retry": "Retry",
+  "transferInterrupted": "Transfer interrupted",
+  "openFile": "Open file"
 }

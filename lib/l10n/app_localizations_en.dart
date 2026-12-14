@@ -320,4 +320,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get add => 'Add';
+
+  @override
+  String get clearHistory => 'Clear transfer history';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get transferInterrupted => 'Transfer interrupted';
+
+  @override
+  String get openFile => 'Open file';
 }

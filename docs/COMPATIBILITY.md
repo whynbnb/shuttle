@@ -181,7 +181,7 @@ UDP 发现包为 JSON `Announce`：
 以下文件跨版本升级必须可读，损坏/缺失时安全回退：
 
 - `peers.json`、`manual_peers.json`、`room_outbox.json`、`resume/*.json`（Rust 核心）
-- `room_messages.json`、SharedPreferences 配置（Flutter）
+- `room_messages.json`、`transfers_history.json`、SharedPreferences 配置（Flutter）
 
 要求：
 

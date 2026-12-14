@@ -312,4 +312,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get add => '添加';
+
+  @override
+  String get clearHistory => '清空传输记录';
+
+  @override
+  String get retry => '重试';
+
+  @override
+  String get transferInterrupted => '传输已中断';
+
+  @override
+  String get openFile => '打开文件';
 }

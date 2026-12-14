@@ -66,6 +66,15 @@ class TransferFileInfo {
     path: j['path'] as String? ?? '',
     status: j['status'] as String? ?? '',
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'size': size,
+    'done': done,
+    'path': path,
+    'status': status,
+  };
 }
 
 class TransferInfo {
@@ -131,6 +140,23 @@ class TransferInfo {
     room: j['room'] as String? ?? '',
     roomMsgId: j['room_msg_id'] as String? ?? '',
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'direction': direction,
+    'peer_id': peerId,
+    'peer_name': peerName,
+    'status': status,
+    'total_bytes': totalBytes,
+    'done_bytes': doneBytes,
+    'speed': speed,
+    'files': files.map((f) => f.toJson()).toList(),
+    'error': error,
+    'started_at': startedAt,
+    'finished_at': finishedAt,
+    'room': room,
+    'room_msg_id': roomMsgId,
+  };
 }
 
 class TextInfo {
