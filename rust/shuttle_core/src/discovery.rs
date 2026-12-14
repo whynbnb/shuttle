@@ -198,6 +198,7 @@ async fn endpoint_of(state: &Arc<AppState>) -> Endpoint {
         room: cfg.room.clone(),
         capabilities: protocol::our_capabilities(),
         addresses: net::local_addresses(),
+        pub_key: String::new(),
     }
 }
 
@@ -292,6 +293,7 @@ async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock
         },
         capabilities: protocol::sanitize_capabilities(&a.capabilities),
         addresses: net::sanitize_advertised_addresses(&a.addresses),
+        pub_key: String::new(),
     };
     let addr = net::socket_ip_string(src);
     if upsert_peer(state, ep.clone(), addr).await {
@@ -340,6 +342,7 @@ async fn announcer(
             room: cfg.room.clone(),
             capabilities: protocol::our_capabilities(),
             addresses: net::local_addresses(),
+            pub_key: String::new(),
         };
         let pkt = announce_packet(&ep, false);
 

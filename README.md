@@ -93,6 +93,18 @@ and supports exporting the room history to a text file or clearing it (with
 deletion synced to online peers). File messages use a persistent outbox and
 resumable transfers so temporary disconnects recover automatically.
 
+### Transport encryption
+
+New builds advertise the optional `e2ee` capability and perform an ephemeral
+X25519 key exchange inside the plaintext `K_HELLO`/`K_HELLO_ACK` handshake.
+Both sides derive separate HKDF-SHA256 keys for each direction and connection
+(control plus each data connection) and encrypt all subsequent frames and file
+chunks with AES-256-GCM with per-key sequence nonces. Peers that do not
+advertise `e2ee` (including legacy builds) keep using the plaintext baseline
+protocol, so compatibility is preserved. This draft protects against passive
+eavesdropping; it does not yet authenticate peer identity against an active
+man-in-the-middle (planned alongside pairing fingerprint verification).
+
 ## Cross-version compatibility
 
 The cross-version compatibility framework is in place (capability negotiation,
@@ -111,6 +123,7 @@ rust/shuttle_core/        Rust networking core (cdylib/staticlib), C ABI in src/
   src/server.rs           TCP receiver, parallel chunk writer, resume
   src/sender.rs           TCP sender, work-stealing chunk scheduler
   src/state.rs            shared state + async event stream to Dart
+  src/crypto.rs           X25519 + HKDF + AES-256-GCM encrypted transport
   src/hash.rs             streaming 128-bit fingerprint
 lib/bridge/               Dart FFI bindings + models
 lib/state/, lib/ui/       Flutter app (custom UI)

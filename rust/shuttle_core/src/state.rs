@@ -323,6 +323,9 @@ pub struct ActiveRecv {
     pub session: tokio::sync::Mutex<RecvSession>,
     pub conns: AtomicUsize,
     pub cancel: Arc<AtomicBool>,
+    /// Per-transfer E2EE master key, present when the control connection
+    /// negotiated the `e2ee` capability.
+    pub session_key: Option<[u8; 32]>,
 }
 
 pub struct RecvSession {

@@ -39,6 +39,9 @@ pub const CAP_TEXT: &str = "text";
 pub const CAP_ROOM: &str = "room";
 pub const CAP_ROOM_FILES: &str = "room_files";
 pub const CAP_ROOM_DELETE: &str = "room_delete";
+/// Optional authenticated-encrypted transport (X25519 + AES-256-GCM) after
+/// the TCP HELLO handshake. Baseline plaintext peers remain supported.
+pub const CAP_E2EE: &str = "e2ee";
 
 pub const MAX_CAPABILITIES: usize = 64;
 pub const MAX_CAPABILITY_LEN: usize = 64;
@@ -52,6 +55,7 @@ pub fn our_capabilities() -> Vec<String> {
         CAP_ROOM.to_string(),
         CAP_ROOM_FILES.to_string(),
         CAP_ROOM_DELETE.to_string(),
+        CAP_E2EE.to_string(),
     ]
 }
 
@@ -111,6 +115,10 @@ pub struct Endpoint {
     /// through every one of its addresses, not just the packet's source IP.
     #[serde(default)]
     pub addresses: Vec<String>,
+    /// Hex-encoded ephemeral X25519 public key for encrypted control
+    /// connections. Empty on discovery packets and legacy peers.
+    #[serde(default)]
+    pub pub_key: String,
 }
 
 pub fn default_protocol_version() -> u32 {

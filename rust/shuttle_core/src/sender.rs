@@ -194,6 +194,53 @@ async fn adopt_hello_ack(
     Ok(ep)
 }
 
+struct ControlHandshake {
+    r: tokio::io::BufReader<crate::crypto::BoxRead>,
+    w: tokio::io::BufWriter<crate::crypto::BoxWrite>,
+    master: Option<[u8; 32]>,
+}
+
+/// Plaintext HELLO/HELLO_ACK exchange, then wrap the stream with E2EE when both
+/// sides advertise the capability and exchange valid ephemeral keys.
+async fn perform_handshake(
+    state: &Arc<AppState>,
+    mut stream: TcpStream,
+    control_addr: SocketAddr,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> anyhow::Result<ControlHandshake> {
+    let live = || {
+        cancel
+            .map(|c| c.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    };
+    let kp = crate::crypto::HandshakeKey::generate()?;
+    let our_ep = our_endpoint(state, &kp.public_hex()).await;
+    io_wait(live, 15, write_json(&mut stream, K_HELLO, &our_ep)).await?;
+    let (kind, payload) = io_wait(live, 15, read_frame(&mut stream)).await?;
+    let ack: Endpoint = match kind {
+        K_HELLO_ACK => adopt_hello_ack(state, &payload, control_addr).await?,
+        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
+        other => anyhow::bail!("unexpected hello reply frame {other}"),
+    };
+    let master = if supports_capability(&ack.capabilities, CAP_E2EE) {
+        match crate::crypto::parse_pub_key_hex(&ack.pub_key) {
+            Some(server_pub) => {
+                let client_pub = kp.public;
+                Some(kp.derive_master(server_pub, client_pub, server_pub)?)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let (br, bw) = crate::crypto::boxed_halves(stream, master.as_ref(), "control", true);
+    Ok(ControlHandshake {
+        r: tokio::io::BufReader::new(br),
+        w: tokio::io::BufWriter::new(bw),
+        master,
+    })
+}
+
 struct SendOptions {
     room: String,
     room_msg_id: String,
@@ -768,22 +815,12 @@ async fn do_send_text(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let (r, w) = control.into_split();
-    let mut r = tokio::io::BufReader::new(r);
-    let mut w = tokio::io::BufWriter::new(w);
+    let hs = perform_handshake(state, control, control_addr, None).await?;
+    let mut r = hs.r;
+    let mut w = hs.w;
     // Text sends have no cancellation flag; this closure only satisfies the
     // shared I/O timeout helper.
     let live = || false;
-
-    io_wait(live, 15, write_json(&mut w, K_HELLO, &our_endpoint(state).await)).await?;
-    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
-    match kind {
-        K_HELLO_ACK => {
-            adopt_hello_ack(state, &payload, control_addr).await?;
-        }
-        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
-        other => anyhow::bail!("unexpected hello reply frame {other}"),
-    }
 
     io_wait(
         live,
@@ -887,20 +924,10 @@ async fn do_send_room_delete(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let (r, w) = control.into_split();
-    let mut r = tokio::io::BufReader::new(r);
-    let mut w = tokio::io::BufWriter::new(w);
+    let hs = perform_handshake(state, control, control_addr, None).await?;
+    let mut r = hs.r;
+    let mut w = hs.w;
     let live = || false;
-
-    io_wait(live, 15, write_json(&mut w, K_HELLO, &our_endpoint(state).await)).await?;
-    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
-    match kind {
-        K_HELLO_ACK => {
-            adopt_hello_ack(state, &payload, control_addr).await?;
-        }
-        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
-        other => anyhow::bail!("unexpected hello reply frame {other}"),
-    }
 
     io_wait(
         live,
@@ -1056,21 +1083,11 @@ async fn do_send(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let (r, w) = control.into_split();
-    let mut r = tokio::io::BufReader::new(r);
-    let mut w = tokio::io::BufWriter::new(w);
+    let hs = perform_handshake(state, control, control_addr, Some(cancel)).await?;
+    let mut r = hs.r;
+    let mut w = hs.w;
+    let session_key = hs.master;
     let cancelled = || cancel.load(Ordering::Relaxed);
-
-    let our_ep = our_endpoint(state).await;
-    io_wait(cancelled, 15, write_json(&mut w, K_HELLO, &our_ep)).await?;
-    let (kind, payload) = io_wait(cancelled, 15, read_frame(&mut r)).await?;
-    match kind {
-        K_HELLO_ACK => {
-            adopt_hello_ack(state, &payload, control_addr).await?;
-        }
-        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
-        other => anyhow::bail!("unexpected hello reply frame {other}"),
-    }
 
     let manifest = Manifest {
         transfer_id: transfer_id.to_string(),
@@ -1173,6 +1190,7 @@ async fn do_send(
                         queue,
                         progress,
                         inputs,
+                        session_key,
                     )
                     .await
                 });
@@ -1347,7 +1365,7 @@ async fn expect_done(
     }
 }
 
-async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
+async fn our_endpoint(state: &Arc<AppState>, pub_key: &str) -> Endpoint {
     let cfg = state.config.read().await;
     Endpoint {
         device_id: state.device_id.clone(),
@@ -1359,6 +1377,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         room: cfg.room.clone(),
         capabilities: our_capabilities(),
         addresses: net::local_addresses(),
+        pub_key: pub_key.to_string(),
     }
 }
 
@@ -1372,6 +1391,7 @@ async fn worker(
     queue: Arc<Mutex<VecDeque<Range>>>,
     progress: Arc<TransferProgress>,
     inputs: Arc<Vec<PathBuf>>,
+    session_key: Option<[u8; 32]>,
 ) -> anyhow::Result<()> {
     let aborted = || cancel.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
@@ -1395,15 +1415,14 @@ async fn worker(
             _ = tokio::time::sleep(step) => {}
         }
     };
-    let (r, w) = stream.into_split();
-    let mut r = tokio::io::BufReader::new(r);
-    let mut w = tokio::io::BufWriter::new(w);
-
+    // K_DATA_HELLO is read before decryption starts so the server can locate
+    // the active transfer and derive the same per-connection key.
+    let mut stream = stream;
     io_wait(
         aborted,
         15,
         write_json(
-            &mut w,
+            &mut stream,
             K_DATA_HELLO,
             &DataHello {
                 transfer_id: transfer_id.clone(),
@@ -1412,6 +1431,14 @@ async fn worker(
         ),
     )
     .await?;
+    let (br, bw) = crate::crypto::boxed_halves(
+        stream,
+        session_key.as_ref(),
+        &format!("data-{index}"),
+        true,
+    );
+    let mut r = tokio::io::BufReader::new(br);
+    let mut w = tokio::io::BufWriter::new(bw);
 
     let mut handles: HashMap<u32, tokio::fs::File> = HashMap::new();
     let mut buf: Vec<u8> = Vec::new();
@@ -1518,6 +1545,7 @@ mod tests {
                 room: "shuttle".into(),
                 capabilities: vec![],
                 addresses: vec![],
+                pub_key: String::new(),
             },
             addresses: addresses.iter().map(|s| s.to_string()).collect(),
             last_seen: 0,

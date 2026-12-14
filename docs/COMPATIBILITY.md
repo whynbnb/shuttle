@@ -96,7 +96,7 @@ Sender                                Receiver
 
 文件传输基础字段（冻结后锁定）：
 
-- `Endpoint`：`device_id`, `device_name`, `platform`, `version`, `tcp_port`, `discovery_port`, `room`, `capabilities`, `addresses`（可选，默认 `[]`）
+- `Endpoint`：`device_id`, `device_name`, `platform`, `version`, `tcp_port`, `discovery_port`, `room`, `capabilities`, `addresses`（可选，默认 `[]`）, `pub_key`（可选，默认 `""`；仅在需要 E2EE 的 `K_HELLO`/`K_HELLO_ACK` 中携带临时 X25519 公钥 hex，发现包为空）
 - `Manifest`：`transfer_id`, `files[]`, `root_name`, `room`, `room_msg_id`
 - `FileMeta`：`id`, `name`, `rel`, `size`, `mtime`, `quick`
 - `Need`：`transfer_id`, `ranges[]`, `existing[]`
@@ -147,6 +147,7 @@ UDP 发现包为 JSON `Announce`：
 - 发现探测对记住设备的每个地址（IPv4/IPv6/带 scope 的链路本地 IPv6）和各自 `discovery_port` 进行单播探测。
 - `K_HELLO`/`K_HELLO_ACK` 的 `Endpoint.addresses` 与发现包含义相同，用于握手后补全多 IP 地址列表。
 - 记住的设备 `peers.json` 同样遵守宽容 JSON 规则；新增字段带默认值。
+- 发现包不携带 `pub_key`。需要加密时，`K_HELLO`/`K_HELLO_ACK` 先以明文完成能力协商与临时公钥交换；双方均声明 `e2ee` 且公钥有效后，从下一帧起（控制连接）以及 `K_DATA_HELLO` 之后（数据连接）使用 AES-256-GCM 记录加密；任一方缺少 `e2ee` 则保持明文。当前草案加密不提供对端身份认证（不防主动 MITM），后续可与配对指纹绑定。
 
 ---
 
@@ -163,6 +164,7 @@ UDP 发现包为 JSON `Announce`：
 | `room` | 聊天室成员/历史元数据 | 文件仍按基线传输；不显示聊天室历史 |
 | `room_files` | 聊天室文件可靠投递 | 仍可作为普通文件传输 |
 | `room_delete` | `K_ROOM_DELETE` 删除同步 | 跳过该对端，不报传输失败 |
+| `e2ee` | 握手后 X25519 + HKDF-SHA256 + AES-256-GCM 加密所有控制/数据连接 | 退化为基线明文协议，不影响传输 |
 
 ### 4.2 规则（冻结后强制）
 

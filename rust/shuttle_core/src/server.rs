@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use socket2::{Domain, Protocol, Socket, Type};
 
@@ -19,8 +18,8 @@ use crate::state::{
 };
 use crate::wire::{read_frame, write_json};
 
-type BufReadHalf = tokio::io::BufReader<OwnedReadHalf>;
-type BufWriteHalf = tokio::io::BufWriter<OwnedWriteHalf>;
+type BufReadHalf = tokio::io::BufReader<crate::crypto::BoxRead>;
+type BufWriteHalf = tokio::io::BufWriter<crate::crypto::BoxWrite>;
 
 pub fn bind_tcp(port: u16) -> std::io::Result<TcpListener> {
     // Dual-stack listener where possible, IPv4 fallback.
@@ -78,21 +77,18 @@ pub async fn run_server(state: Arc<AppState>) -> anyhow::Result<()> {
     }
 }
 
-async fn handle_conn(state: Arc<AppState>, stream: TcpStream, addr: SocketAddr) -> anyhow::Result<()> {
-    let (r, w) = stream.into_split();
-    let mut r = tokio::io::BufReader::new(r);
-    let w = tokio::io::BufWriter::new(w);
-    let (kind, payload) = tokio::time::timeout(Duration::from_secs(15), read_frame(&mut r))
+async fn handle_conn(state: Arc<AppState>, mut stream: TcpStream, addr: SocketAddr) -> anyhow::Result<()> {
+    let (kind, payload) = tokio::time::timeout(Duration::from_secs(15), read_frame(&mut stream))
         .await
         .map_err(|_| anyhow::anyhow!("handshake timeout"))??;
     match kind {
-        K_HELLO => handle_control(state, r, w, payload, addr).await,
-        K_DATA_HELLO => handle_data(state, r, w, payload, addr).await,
+        K_HELLO => handle_control(state, stream, payload, addr).await,
+        K_DATA_HELLO => handle_data(state, stream, payload, addr).await,
         _ => Ok(()),
     }
 }
 
-async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
+async fn our_endpoint(state: &Arc<AppState>, pub_key: &str) -> Endpoint {
     let cfg = state.config.read().await;
     Endpoint {
         device_id: state.device_id.clone(),
@@ -104,6 +100,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         room: cfg.room.clone(),
         capabilities: our_capabilities(),
         addresses: net::local_addresses(),
+        pub_key: pub_key.to_string(),
     }
 }
 
@@ -113,8 +110,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
 
 async fn handle_control(
     state: Arc<AppState>,
-    mut r: BufReadHalf,
-    mut w: BufWriteHalf,
+    mut stream: TcpStream,
     payload: Vec<u8>,
     addr: SocketAddr,
 ) -> anyhow::Result<()> {
@@ -122,7 +118,7 @@ async fn handle_control(
         Ok(h) => h,
         Err(_) => {
             let _ = write_json(
-                &mut w,
+                &mut stream,
                 K_ERROR,
                 &ErrorMsg {
                     code: "bad_hello".into(),
@@ -135,7 +131,7 @@ async fn handle_control(
     };
     if hello.device_id.trim().is_empty() || hello.device_id == state.device_id {
         let _ = write_json(
-            &mut w,
+            &mut stream,
             K_ERROR,
             &ErrorMsg {
                 code: "bad_hello".into(),
@@ -168,7 +164,28 @@ async fn handle_control(
         emit_peers(&state).await;
     }
 
-    write_json(&mut w, K_HELLO_ACK, &our_endpoint(&state).await).await?;
+    // Negotiate optional E2EE after the plaintext HELLO/HELLO_ACK exchange.
+    let client_pub = if supports_capability(&hello.capabilities, CAP_E2EE) {
+        crate::crypto::parse_pub_key_hex(&hello.pub_key)
+    } else {
+        None
+    };
+    let server_key = if client_pub.is_some() {
+        Some(crate::crypto::HandshakeKey::generate()?)
+    } else {
+        None
+    };
+    let mut ack = our_endpoint(&state, "").await;
+    let mut master: Option<[u8; 32]> = None;
+    if let (Some(client_pub), Some(kp)) = (client_pub, server_key) {
+        ack.pub_key = kp.public_hex();
+        let server_pub = kp.public;
+        master = Some(kp.derive_master(client_pub, client_pub, server_pub)?);
+    }
+    write_json(&mut stream, K_HELLO_ACK, &ack).await?;
+    let (br, bw) = crate::crypto::boxed_halves(stream, master.as_ref(), "control", false);
+    let mut r = tokio::io::BufReader::new(br);
+    let mut w = tokio::io::BufWriter::new(bw);
 
     let (kind, payload) = tokio::time::timeout(Duration::from_secs(20), read_frame(&mut r))
         .await
@@ -441,6 +458,7 @@ async fn handle_control(
         session: tokio::sync::Mutex::new(session),
         conns: AtomicUsize::new(0),
         cancel: recv_cancel.clone(),
+        session_key: master,
     });
     {
         if state.active_recv.read().await.contains_key(&transfer_id) {
@@ -751,15 +769,15 @@ async fn ask_user(
 
 async fn handle_data(
     state: Arc<AppState>,
-    mut r: BufReadHalf,
-    mut w: BufWriteHalf,
+    stream: TcpStream,
     payload: Vec<u8>,
     _addr: SocketAddr,
 ) -> anyhow::Result<()> {
     let dh: DataHello = serde_json::from_slice(&payload)?;
     let Some(active) = state.active_recv.read().await.get(&dh.transfer_id).cloned() else {
+        let mut stream = stream;
         let _ = write_json(
-            &mut w,
+            &mut stream,
             K_CHUNK_ACK,
             &ChunkAck {
                 ok: false,
@@ -769,6 +787,14 @@ async fn handle_data(
         .await;
         return Ok(());
     };
+    let (br, bw) = crate::crypto::boxed_halves(
+        stream,
+        active.session_key.as_ref(),
+        &format!("data-{}", dh.index),
+        false,
+    );
+    let mut r = tokio::io::BufReader::new(br);
+    let mut w = tokio::io::BufWriter::new(bw);
     active.conns.fetch_add(1, Ordering::Relaxed);
     let result = data_loop(&state, &active, &mut r, &mut w).await;
     active.conns.fetch_sub(1, Ordering::Relaxed);
