@@ -149,20 +149,24 @@ fn save_known(data_dir: &std::path::Path, peers: &[KnownPeer]) {
     }
 }
 
-fn known_to_addrs(known: &[KnownPeer]) -> Vec<(Ipv4Addr, u16)> {
-    known
-        .iter()
-        .flat_map(|k| {
-            let dp = if k.discovery_port == 0 {
-                crate::state::DISCOVERY_PORT
-            } else {
-                k.discovery_port
-            };
-            k.addresses
-                .iter()
-                .filter_map(move |a| a.parse::<Ipv4Addr>().ok().map(|ip| (ip, dp)))
-        })
-        .collect()
+fn known_to_addrs(known: &[KnownPeer]) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for k in known {
+        let dp = if k.discovery_port == 0 {
+            crate::state::DISCOVERY_PORT
+        } else {
+            k.discovery_port
+        };
+        for a in &k.addresses {
+            if let Some(addr) = net::peer_socket_addr(a, dp) {
+                if seen.insert(addr) {
+                    out.push(addr);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn announce_packet(ep: &Endpoint, reply: bool) -> Vec<u8> {
@@ -177,6 +181,7 @@ fn announce_packet(ep: &Endpoint, reply: bool) -> Vec<u8> {
         reply,
         room: ep.room.clone(),
         capabilities: ep.capabilities.clone(),
+        addresses: ep.addresses.clone(),
     };
     serde_json::to_vec(&a).unwrap_or_default()
 }
@@ -192,6 +197,7 @@ async fn endpoint_of(state: &Arc<AppState>) -> Endpoint {
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
         capabilities: protocol::our_capabilities(),
+        addresses: net::local_addresses(),
     }
 }
 
@@ -285,8 +291,9 @@ async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock
             a.room.clone()
         },
         capabilities: protocol::sanitize_capabilities(&a.capabilities),
+        addresses: net::sanitize_advertised_addresses(&a.addresses),
     };
-    let addr = src.ip().to_canonical().to_string();
+    let addr = net::socket_ip_string(src);
     if upsert_peer(state, ep.clone(), addr).await {
         emit_peers(state).await;
     }
@@ -316,7 +323,7 @@ async fn announcer(
     let mut policy = ScanPolicy::new(Instant::now(), initial_mode);
     let mut last_scan_state: Option<(bool, bool)> = None;
     let mut known_list = known;
-    let mut known_addrs: Vec<(Ipv4Addr, u16)> = known_to_addrs(&known_list);
+    let mut known_addrs: Vec<SocketAddr> = known_to_addrs(&known_list);
     let mut last_known_refresh: Option<Instant> = None;
 
     loop {
@@ -332,6 +339,7 @@ async fn announcer(
             discovery_port: cfg.discovery_port,
             room: cfg.room.clone(),
             capabilities: protocol::our_capabilities(),
+            addresses: net::local_addresses(),
         };
         let pkt = announce_packet(&ep, false);
 
@@ -352,10 +360,21 @@ async fn announcer(
         }
 
         // ---- Fast retry at startup + known-peer unicast probes ----
-        // Probe each remembered peer on *its own* discovery port, so peers using
-        // custom ports (or a second instance on the same host) still link up.
-        for (ip, dport) in &known_addrs {
-            let _ = v4.send_to(&pkt, net::v4_socket_addr(*ip, *dport)).await;
+        // Probe each remembered peer address (IPv4, IPv6 and every multi-IP
+        // address) on its own discovery port, so peers using custom ports,
+        // routed/VPN subnets, or a second instance on the same host still link
+        // up even when broadcast/multicast cannot cross the topology.
+        for addr in &known_addrs {
+            match addr {
+                SocketAddr::V4(_) => {
+                    let _ = v4.send_to(&pkt, *addr).await;
+                }
+                SocketAddr::V6(_) => {
+                    if let Some(s) = &v6 {
+                        let _ = s.send_to(&pkt, *addr).await;
+                    }
+                }
+            }
         }
 
         // ---- IPv6: all-nodes and our multicast group on each interface ----
@@ -500,7 +519,7 @@ mod tests {
     #[test]
     fn medium_scan_policy_is_30s_then_15s() {
         let now = Instant::now();
-        let mut policy = ScanPolicy::new(now, ScanMode::Medium);
+        let policy = ScanPolicy::new(now, ScanMode::Medium);
         assert_eq!(policy.state(now + Duration::from_secs(29), false), (true, false));
 
         let expired = now + MEDIUM_ACTIVE_WINDOW;
@@ -548,6 +567,107 @@ mod tests {
         assert_eq!(state::default_scan_mode_for_platform("linux"), "fast");
         assert_eq!(state::default_scan_mode_for_platform("android"), "medium");
         assert_eq!(state::default_scan_mode_for_platform("ios"), "medium");
+    }
+
+    #[tokio::test]
+    async fn announce_advertises_and_merges_multiple_host_addresses() {
+        let dir = std::env::temp_dir().join(format!("shuttle_disc_test_{}", state::new_id()));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let state = Arc::new(AppState {
+            device_id: "self-device".into(),
+            data_dir: dir.clone(),
+            config: tokio::sync::RwLock::new(state::Config {
+                device_name: "Test".into(),
+                download_dir: dir.to_string_lossy().to_string(),
+                tcp_port: 0,
+                discovery_port: 0,
+                auto_accept: true,
+                max_connections: 8,
+                data_dir: dir.to_string_lossy().to_string(),
+                platform: "linux".into(),
+                room: "shuttle".into(),
+                scan_mode: "medium".into(),
+            }),
+            outbox: std::sync::Mutex::new(Vec::new()),
+            peers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            transfers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            progress: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            active_recv: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            cancel: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            recv_cancel: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            pending: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            scan_notify: tokio::sync::Notify::new(),
+            peer_notify: tokio::sync::Notify::new(),
+            event_tx: tx,
+        });
+        let sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let fake = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let src = fake.local_addr().unwrap();
+
+        let modern = serde_json::json!({
+            "t": "announce",
+            "v": VERSION,
+            "id": "multi-peer",
+            "name": "Multi",
+            "tcp_port": 53319,
+            "discovery_port": 53318,
+            "reply": true,
+            "addresses": ["192.168.1.10", "10.0.0.10"]
+        });
+        handle_packet(&state, modern.to_string().as_bytes(), src, &sock).await;
+        {
+            let peers = state.peers.read().await;
+            let p = peers.get("multi-peer").expect("peer stored");
+            assert_eq!(p.addresses[0], "192.168.1.10");
+            assert_eq!(p.addresses[1], "10.0.0.10");
+            assert!(p.addresses.contains(&"127.0.0.1".to_string()));
+            assert_eq!(p.endpoint.addresses.len(), 2);
+        }
+
+        // A legacy peer packet (no addresses field) must not drop the extra
+        // addresses we already learned from an earlier modern packet.
+        let legacy = serde_json::json!({
+            "t": "announce",
+            "v": VERSION,
+            "id": "multi-peer",
+            "name": "Multi",
+            "tcp_port": 53319,
+            "discovery_port": 53318,
+            "reply": true
+        });
+        handle_packet(&state, legacy.to_string().as_bytes(), src, &sock).await;
+        {
+            let peers = state.peers.read().await;
+            let p = peers.get("multi-peer").expect("peer stored");
+            assert!(p.addresses.contains(&"192.168.1.10".to_string()));
+            assert!(p.addresses.contains(&"10.0.0.10".to_string()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn known_peer_probes_cover_multiple_ips_and_ipv6() {
+        let known = vec![KnownPeer {
+            id: "multi".into(),
+            name: "Multi".into(),
+            platform: "linux".into(),
+            tcp_port: 53319,
+            discovery_port: 53318,
+            addresses: vec![
+                "192.168.1.10".into(),
+                "10.0.0.10".into(),
+                "fe80::1%7".into(),
+                "::1".into(),
+                "192.168.1.10".into(),
+            ],
+            room: "shuttle".into(),
+            capabilities: vec![],
+        }];
+        let addrs = known_to_addrs(&known);
+        assert_eq!(addrs.len(), 4);
+        assert!(addrs.contains(&SocketAddr::from(([192, 168, 1, 10], 53318))));
+        assert!(addrs.contains(&SocketAddr::from(([10, 0, 0, 10], 53318))));
+        assert!(addrs.iter().any(|a| matches!(a, SocketAddr::V6(v6) if v6.scope_id() == 7 && v6.port() == 53318)));
     }
 }
 

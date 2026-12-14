@@ -15,11 +15,19 @@ The goal is to fix the two things that hurt LocalSend in practice:
 
 `rust/shuttle_core/src/discovery.rs`
 
-* Enumerates **every** non-loopback interface (IPv4 + IPv6) via `getifaddrs(3)`
-  and, on each one, sends an announce to:
+* Enumerates **every** active non-loopback address (IPv4 + IPv6, including
+  multiple IPs per NIC, secondary addresses and IPv4 link-local 169.254/16) via
+  `getifaddrs(3)` and, on each one, sends an announce to:
   * the multicast group `224.0.0.167` (IPv4) / `ff02::167` (IPv6),
   * the subnet broadcast address of that interface,
   * the limited broadcast `255.255.255.255`.
+* **Multi-IP / multi-homed hosts:** announces and TCP `K_HELLO` carry the full
+  list of local addresses (`addresses`). Receivers merge every advertised IP,
+  so a host with two IPs (e.g. Wi-Fi + Ethernet, LAN + VPN, multiple subnets) is
+  reachable through all of them. Connection attempts race all known IPv4/IPv6
+  addresses in parallel and newly learned addresses replace stale ones.
+* **IPv6 link-local support:** observed `fe80::…` addresses keep their
+  interface scope (`fe80::…%index`) and can be probed/connected on-link.
 * Announces aggressively for the first ~15 s, then every 5 s.
 * **Unicast reply guarantee:** whenever an unsolicited announce/probe arrives, the
   receiver answers with a *direct unicast* announce back at the sender. So as long
@@ -29,7 +37,9 @@ The goal is to fix the two things that hurt LocalSend in practice:
 * **Incoming TCP also registers the peer**, so a successful connection alone is
   enough to populate both device lists.
 * **Remembered peers** are persisted to `peers.json` and unicast-probed on
-  startup (each on its *own* discovery port), so relaunches reconnect instantly.
+  startup (each address on its *own* discovery port), including IPv6 and every
+  multi-IP address, so routed/VPN subnets and relaunches reconnect without
+  relying on broadcast.
 * **Scan modes + timeout + manual rescan:** selectable in settings:
   * **Always:** keep scanning at 1 Hz continuously;
   * **Fast (desktop default):** 1 Hz for the first 60 s, then every 5 s;

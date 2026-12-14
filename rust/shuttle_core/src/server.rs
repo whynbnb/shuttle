@@ -103,6 +103,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
         capabilities: our_capabilities(),
+        addresses: net::local_addresses(),
     }
 }
 
@@ -147,6 +148,7 @@ async fn handle_control(
     // Tolerate legacy/future peers: normalize optional fields instead of
     // rejecting, and ignore unknown capabilities.
     hello.capabilities = sanitize_capabilities(&hello.capabilities);
+    hello.addresses = net::sanitize_advertised_addresses(&hello.addresses);
     if hello.device_name.trim().is_empty() {
         hello.device_name = "Unknown".into();
     }
@@ -159,7 +161,7 @@ async fn handle_control(
     // v1 remains the session baseline even if a peer advertises a newer
     // protocol; optional features are negotiated via capabilities instead.
     let _session_protocol = negotiated_version(VERSION, hello.version);
-    let peer_ip = addr.ip().to_canonical().to_string();
+    let peer_ip = net::socket_ip_string(addr);
 
     // Incoming TCP proves the sender is reachable -> register/liveness it.
     if state::upsert_peer(&state, hello.clone(), peer_ip.clone()).await {
@@ -676,6 +678,10 @@ async fn ask_user(
         })
         .collect();
     let total: u64 = files.iter().map(|f| f.size).sum();
+    let mut from_addresses = hello.addresses.clone();
+    if !peer_ip.is_empty() && !from_addresses.iter().any(|a| a == peer_ip) {
+        from_addresses.insert(0, peer_ip.to_string());
+    }
     state::emit(
         state,
         Event::Incoming {
@@ -685,7 +691,7 @@ async fn ask_user(
                 name: hello.device_name.clone(),
                 platform: hello.platform.clone(),
                 tcp_port: hello.tcp_port,
-                addresses: vec![peer_ip.to_string()],
+                addresses: from_addresses,
                 last_seen: now_ms(),
                 online: true,
                 room: hello.room.clone(),

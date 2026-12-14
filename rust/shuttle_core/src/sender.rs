@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -24,27 +24,19 @@ fn candidates(peer: &Peer) -> Vec<SocketAddr> {
     let mut v6 = Vec::new();
     let mut seen = HashSet::new();
     for a in &peer.addresses {
-        let Ok(ip) = a.parse::<IpAddr>() else { continue };
-        if ip.is_unspecified() || peer.endpoint.tcp_port == 0 {
+        let Some(addr) = net::peer_socket_addr(a, peer.endpoint.tcp_port) else {
             continue;
-        }
-        let ip = ip.to_canonical();
-        let addr = SocketAddr::new(ip, peer.endpoint.tcp_port);
+        };
         if !seen.insert(addr) {
             continue;
         }
-        match ip {
-            IpAddr::V4(_) => v4.push(addr),
-            IpAddr::V6(v6ip) => {
-                // Link-local IPv6 needs a scope id, which plain address strings
-                // do not carry; skip it rather than trying a doomed connect.
-                if v6ip.is_unicast_link_local() {
-                    continue;
-                }
-                v6.push(addr);
-            }
+        match addr {
+            SocketAddr::V4(_) => v4.push(addr),
+            SocketAddr::V6(_) => v6.push(addr),
         }
     }
+    // Try IPv4 and IPv6 (including scoped link-local) in parallel; the order
+    // only matters as a deterministic fallback list.
     v4.extend(v6);
     v4
 }
@@ -159,6 +151,25 @@ fn parse_error_payload(payload: &[u8]) -> String {
 
 fn parse_done_payload(payload: &[u8]) -> anyhow::Result<Done> {
     Ok(serde_json::from_slice::<Done>(payload)?)
+}
+
+/// Adopt the peer's endpoint from K_HELLO_ACK. The ack carries the peer's full
+/// local address list, so even when discovery only saw one of its interfaces
+/// we learn the rest and future retries can use any working path.
+async fn adopt_hello_ack(
+    state: &Arc<AppState>,
+    payload: &[u8],
+    connected_addr: SocketAddr,
+) -> anyhow::Result<Endpoint> {
+    let ep: Endpoint = serde_json::from_slice(payload)?;
+    if ep.device_id.trim().is_empty() {
+        anyhow::bail!("invalid hello reply");
+    }
+    let observed = net::socket_ip_string(connected_addr);
+    if state::upsert_peer(state, ep.clone(), observed).await {
+        state::emit_peers(state).await;
+    }
+    Ok(ep)
 }
 
 struct SendOptions {
@@ -712,6 +723,10 @@ async fn do_send_text(
     let control = connect_any(&cands)
         .await
         .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let control_addr = control
+        .peer_addr()
+        .map(net::canonical_socket_addr)
+        .unwrap_or(cands[0]);
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let mut w = tokio::io::BufWriter::new(w);
@@ -723,7 +738,7 @@ async fn do_send_text(
     let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
     match kind {
         K_HELLO_ACK => {
-            let _: Endpoint = serde_json::from_slice(&payload)?;
+            adopt_hello_ack(state, &payload, control_addr).await?;
         }
         K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
         other => anyhow::bail!("unexpected hello reply frame {other}"),
@@ -814,6 +829,10 @@ async fn do_send_room_delete(
     let control = connect_any(&cands)
         .await
         .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let control_addr = control
+        .peer_addr()
+        .map(net::canonical_socket_addr)
+        .unwrap_or(cands[0]);
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let mut w = tokio::io::BufWriter::new(w);
@@ -823,7 +842,7 @@ async fn do_send_room_delete(
     let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
     match kind {
         K_HELLO_ACK => {
-            let _: Endpoint = serde_json::from_slice(&payload)?;
+            adopt_hello_ack(state, &payload, control_addr).await?;
         }
         K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
         other => anyhow::bail!("unexpected hello reply frame {other}"),
@@ -964,8 +983,7 @@ async fn do_send(
         .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
     let control_addr = control
         .peer_addr()
-        .map(|a| SocketAddr::new(a.ip().to_canonical(), a.port()))
-        .ok()
+        .map(net::canonical_socket_addr)
         .unwrap_or(cands[0]);
     let (r, w) = control.into_split();
     let mut r = tokio::io::BufReader::new(r);
@@ -977,7 +995,7 @@ async fn do_send(
     let (kind, payload) = io_wait(cancelled, 15, read_frame(&mut r)).await?;
     match kind {
         K_HELLO_ACK => {
-            let _: Endpoint = serde_json::from_slice(&payload)?;
+            adopt_hello_ack(state, &payload, control_addr).await?;
         }
         K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
         other => anyhow::bail!("unexpected hello reply frame {other}"),
@@ -1268,6 +1286,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         discovery_port: cfg.discovery_port,
         room: cfg.room.clone(),
         capabilities: our_capabilities(),
+        addresses: net::local_addresses(),
     }
 }
 
@@ -1408,4 +1427,55 @@ async fn worker(
 #[allow(dead_code)]
 pub fn next_id() -> String {
     new_id()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer_with(addresses: &[&str]) -> Peer {
+        Peer {
+            endpoint: Endpoint {
+                device_id: "p".into(),
+                device_name: "Peer".into(),
+                platform: "linux".into(),
+                version: VERSION,
+                tcp_port: 53319,
+                discovery_port: 53318,
+                room: "shuttle".into(),
+                capabilities: vec![],
+                addresses: vec![],
+            },
+            addresses: addresses.iter().map(|s| s.to_string()).collect(),
+            last_seen: 0,
+            seen_count: 1,
+        }
+    }
+
+    #[test]
+    fn candidates_try_every_host_address_including_scoped_ipv6() {
+        let peer = peer_with(&[
+            "192.168.1.5",
+            "10.0.0.5",
+            "192.168.1.5",
+            "fe80::1%7",
+            "bad",
+            "",
+        ]);
+        let c = candidates(&peer);
+        assert_eq!(c.len(), 3);
+        assert!(c.contains(&SocketAddr::from(([192, 168, 1, 5], 53319))));
+        assert!(c.contains(&SocketAddr::from(([10, 0, 0, 5], 53319))));
+        assert!(c.iter().any(|a| matches!(a, SocketAddr::V6(v6) if v6.scope_id() == 7)));
+    }
+
+    #[test]
+    fn candidates_are_empty_for_zero_port_or_no_valid_address() {
+        let mut peer = peer_with(&["192.168.1.5"]);
+        peer.endpoint.tcp_port = 0;
+        assert!(candidates(&peer).is_empty());
+        let peer = peer_with(&["224.0.0.1", "not-an-ip"]);
+        assert!(candidates(&peer).is_empty());
+    }
 }

@@ -50,14 +50,17 @@ class DeviceCard extends StatelessWidget {
                         style: theme.textTheme.titleMedium,
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        online
-                            ? '${platformLabel(peer.platform)} · ${peer.addresses.isNotEmpty ? peer.addresses.first : ''}'
-                            : l10n.offline,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                      Tooltip(
+                        message: peer.addresses.join('\n'),
+                        child: Text(
+                          online
+                              ? '${platformLabel(peer.platform)} · ${peer.addresses.join(' · ')}'
+                              : l10n.offline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
@@ -75,7 +78,9 @@ class DeviceCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton.tonalIcon(
-                    onPressed: online ? () => pickAndSend(context, state, peer) : null,
+                    onPressed: online
+                        ? () => pickAndSend(context, state, peer)
+                        : null,
                     icon: const Icon(Icons.upload_file_outlined, size: 18),
                     label: Text(l10n.sendFiles),
                   ),
@@ -83,13 +88,17 @@ class DeviceCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 IconButton.outlined(
                   tooltip: l10n.sendText,
-                  onPressed: online ? () => showComposeTextDialog(context, state, peer: peer) : null,
+                  onPressed: online
+                      ? () => showComposeTextDialog(context, state, peer: peer)
+                      : null,
                   icon: const Icon(Icons.notes_outlined, size: 20),
                 ),
                 const SizedBox(width: 8),
                 IconButton.outlined(
                   tooltip: l10n.sendFolder,
-                  onPressed: online ? () => pickFolderAndSend(context, state, peer) : null,
+                  onPressed: online
+                      ? () => pickFolderAndSend(context, state, peer)
+                      : null,
                   icon: const Icon(Icons.folder_outlined, size: 20),
                 ),
               ],

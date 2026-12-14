@@ -96,7 +96,7 @@ Sender                                Receiver
 
 文件传输基础字段（冻结后锁定）：
 
-- `Endpoint`：`device_id`, `device_name`, `platform`, `version`, `tcp_port`, `discovery_port`, `room`, `capabilities`
+- `Endpoint`：`device_id`, `device_name`, `platform`, `version`, `tcp_port`, `discovery_port`, `room`, `capabilities`, `addresses`（可选，默认 `[]`）
 - `Manifest`：`transfer_id`, `files[]`, `root_name`, `room`, `room_msg_id`
 - `FileMeta`：`id`, `name`, `rel`, `size`, `mtime`, `quick`
 - `Need`：`transfer_id`, `ranges[]`, `existing[]`
@@ -135,13 +135,17 @@ UDP 发现包为 JSON `Announce`：
   "discovery_port": 53318,
   "reply": false,
   "room": "shuttle",
-  "capabilities": ["folder", "resume", "text", "room", "room_files", "room_delete"]
+  "capabilities": ["folder", "resume", "text", "room", "room_files", "room_delete"],
+  "addresses": ["192.168.1.5", "10.0.0.5"]
 }
 ```
 
 - 必需字段：`t`、`id`。
-- 其他字段缺失时取默认值：`v=VERSION`、`room="shuttle"`、`discovery_port=53318`、`capabilities=[]`。
+- 其他字段缺失时取默认值：`v=VERSION`、`room="shuttle"`、`discovery_port=53318`、`capabilities=[]`、`addresses=[]`。
 - 未知字段/未知 `t` 类型：忽略，不得中断发现循环。
+- `addresses` 是发送方所有可用本地地址（多网卡/多 IP/IPv6）；接收方需清洗（去重、丢弃回环/组播/广播/未指定/无 scope 的链路本地 IPv6、限制数量）并与数据包来源地址合并。旧端缺失该字段时继续使用来源地址，不得清空已记住的其他地址；新端收到非空 `addresses` 时以该完整列表替换过期地址并保留来源地址。
+- 发现探测对记住设备的每个地址（IPv4/IPv6/带 scope 的链路本地 IPv6）和各自 `discovery_port` 进行单播探测。
+- `K_HELLO`/`K_HELLO_ACK` 的 `Endpoint.addresses` 与发现包含义相同，用于握手后补全多 IP 地址列表。
 - 记住的设备 `peers.json` 同样遵守宽容 JSON 规则；新增字段带默认值。
 
 ---

@@ -106,6 +106,11 @@ pub struct Endpoint {
     /// discovery + file transfer only); unknown entries must be ignored.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Local interface addresses advertised by the peer. Optional and empty
+    /// for legacy peers; when present allows a multi-homed host to be reached
+    /// through every one of its addresses, not just the packet's source IP.
+    #[serde(default)]
+    pub addresses: Vec<String>,
 }
 
 pub fn default_protocol_version() -> u32 {
@@ -236,6 +241,10 @@ pub struct Announce {
     pub room: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// All local addresses of the announcing host. Older peers omit this
+    /// field; receivers then fall back to the datagram source address.
+    #[serde(default)]
+    pub addresses: Vec<String>,
 }
 
 #[cfg(test)]
@@ -272,6 +281,22 @@ mod tests {
         assert_eq!(announce.room, "shuttle");
         assert_eq!(announce.discovery_port, default_discovery_port());
         assert!(announce.capabilities.is_empty());
+        assert!(announce.addresses.is_empty());
+
+        let multi: Announce = serde_json::from_str(
+            r#"{"t":"announce","id":"p2","addresses":["192.168.1.5","10.0.0.5","::ffff:192.168.1.9"],"future":true}"#,
+        )
+        .unwrap();
+        assert_eq!(multi.addresses.len(), 3);
+
+        let ep: Endpoint = serde_json::from_str(
+            r#"{"device_id":"p2","device_name":"Multi","addresses":["192.168.1.5","10.0.0.5"]}"#,
+        )
+        .unwrap();
+        assert_eq!(ep.addresses, vec!["192.168.1.5", "10.0.0.5"]);
+        let legacy: Endpoint =
+            serde_json::from_str(r#"{"device_id":"old","device_name":"Old"}"#).unwrap();
+        assert!(legacy.addresses.is_empty());
 
         let manifest: Manifest = serde_json::from_str(
             r#"{"transfer_id":"t1","files":[{"id":0,"name":"a.txt","rel":"a.txt","size":3}],"unknown_future":[1,2]}"#,

@@ -14,9 +14,15 @@ pub struct Iface {
     pub broadcast: Option<Ipv4Addr>,
 }
 
-/// Enumerate every non-loopback address on every interface (IPv4 + IPv6).
+/// Enumerate every usable address on every interface (IPv4 + IPv6).
 /// Implemented directly on top of `getifaddrs(3)` so we depend on nothing but
 /// libc — this is the foundation of "announce on all NICs at once".
+///
+/// A host may have several addresses on one NIC (aliases / secondary IPs) or
+/// several NICs; every one of them is kept and advertised so peers can reach
+/// the host through whichever network path is available. IPv4 link-local
+/// (169.254/16) is intentionally included: direct-link / ad-hoc networks rely
+/// on it and have no router.
 pub fn interfaces() -> Vec<Iface> {
     let mut out = Vec::new();
     unsafe {
@@ -27,6 +33,13 @@ pub fn interfaces() -> Vec<Iface> {
         let mut cur = ifap;
         while !cur.is_null() {
             let ifa = &*cur;
+            let flags = ifa.ifa_flags;
+            if flags & (libc::IFF_UP as u32) == 0
+                || flags & (libc::IFF_LOOPBACK as u32) != 0
+            {
+                cur = ifa.ifa_next;
+                continue;
+            }
             let name = if ifa.ifa_name.is_null() {
                 String::new()
             } else {
@@ -40,7 +53,7 @@ pub fn interfaces() -> Vec<Iface> {
                 if family == libc::AF_INET {
                     let sin = ifa.ifa_addr as *const libc::sockaddr_in;
                     let ip = Ipv4Addr::from(u32::from_be((*sin).sin_addr.s_addr));
-                    if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                    if !ip.is_loopback() && !ip.is_unspecified() {
                         let mask = if !ifa.ifa_netmask.is_null() {
                             let m = ifa.ifa_netmask as *const libc::sockaddr_in;
                             Ipv4Addr::from(u32::from_be((*m).sin_addr.s_addr))
@@ -56,7 +69,7 @@ pub fn interfaces() -> Vec<Iface> {
                 } else if family == libc::AF_INET6 {
                     let sin6 = ifa.ifa_addr as *const libc::sockaddr_in6;
                     let ip = Ipv6Addr::from((*sin6).sin6_addr.s6_addr);
-                    if !ip.is_loopback() && !ip.is_unspecified() {
+                    if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast() {
                         out.push(Iface {
                             ip: IpAddr::V6(ip),
                             index,
@@ -70,6 +83,175 @@ pub fn interfaces() -> Vec<Iface> {
         libc::freeifaddrs(ifap);
     }
     out
+}
+
+/// Maximum number of addresses kept for one peer. Multi-homed hosts can easily
+/// have IPv4 + IPv6 + VPN + virtual bridge addresses; the list is bounded so a
+/// malicious/misbehaving peer cannot make future connects unbounded.
+pub const MAX_PEER_ADDRESSES: usize = 16;
+
+/// Local addresses to advertise in discovery packets and handshakes. This is
+/// what lets a peer on network A connect to our address on network B even if
+/// the announcement itself only crossed one interface. Loopback and IPv6
+/// link-local are omitted because they cannot be routed/used without a scope.
+pub fn local_addresses() -> Vec<String> {
+    let mut v4: Vec<String> = Vec::new();
+    let mut v6: Vec<String> = Vec::new();
+    for iface in interfaces() {
+        let ip = iface.ip.to_canonical();
+        let usable = match ip {
+            IpAddr::V4(addr) => {
+                !addr.is_loopback() && !addr.is_unspecified() && !addr.is_multicast()
+            }
+            IpAddr::V6(addr) => {
+                !addr.is_loopback()
+                    && !addr.is_unspecified()
+                    && !addr.is_multicast()
+                    && !addr.is_unicast_link_local()
+            }
+        };
+        if !usable {
+            continue;
+        }
+        let s = ip.to_string();
+        let target = match ip {
+            IpAddr::V4(_) => &mut v4,
+            IpAddr::V6(_) => &mut v6,
+        };
+        if !target.contains(&s) {
+            target.push(s);
+        }
+    }
+    // IPv4 first so a host with many IPv6 privacy addresses never pushes its
+    // secondary IPv4 addresses past the advertised-address limit.
+    v4.extend(v6);
+    v4
+}
+
+/// Filter addresses received from the wire before storing them. Invalid,
+/// loopback, multicast, broadcast and unscoped IPv6 link-local addresses are
+/// dropped; duplicates are removed and the list is bounded.
+pub fn sanitize_advertised_addresses(raw: &[String]) -> Vec<String> {
+    let mut v4: Vec<String> = Vec::new();
+    let mut v6: Vec<String> = Vec::new();
+    for item in raw {
+        let Ok(ip) = item.trim().parse::<IpAddr>() else {
+            continue;
+        };
+        let ip = ip.to_canonical();
+        let usable = match ip {
+            IpAddr::V4(addr) => {
+                !addr.is_loopback()
+                    && !addr.is_unspecified()
+                    && !addr.is_multicast()
+                    && !addr.is_broadcast()
+            }
+            IpAddr::V6(addr) => {
+                !addr.is_loopback()
+                    && !addr.is_unspecified()
+                    && !addr.is_multicast()
+                    && !addr.is_unicast_link_local()
+            }
+        };
+        if !usable {
+            continue;
+        }
+        let s = ip.to_string();
+        let target = match ip {
+            IpAddr::V4(_) => &mut v4,
+            IpAddr::V6(_) => &mut v6,
+        };
+        if !target.contains(&s) {
+            target.push(s);
+        }
+    }
+    // IPv4 addresses are the most universally reachable; keep them first when
+    // bounding the list.
+    v4.extend(v6);
+    v4.truncate(MAX_PEER_ADDRESSES);
+    v4
+}
+
+/// Format the observed source address of a UDP/TCP packet for storage. IPv6
+/// link-local addresses carry their interface scope id (`fe80::1%3`) so they
+/// can still be dialed back on the same link.
+pub fn socket_ip_string(src: SocketAddr) -> String {
+    match src {
+        SocketAddr::V4(v4) => v4.ip().to_string(),
+        SocketAddr::V6(v6) => match IpAddr::V6(*v6.ip()).to_canonical() {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(ip) => {
+                if ip.is_unicast_link_local() && v6.scope_id() != 0 {
+                    format!("{ip}%{}", v6.scope_id())
+                } else {
+                    ip.to_string()
+                }
+            }
+        },
+    }
+}
+
+/// Canonicalize a socket address without losing the IPv6 scope id (needed for
+/// link-local data connections).
+pub fn canonical_socket_addr(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V4(v4) => SocketAddr::V4(v4),
+        SocketAddr::V6(v6) => match IpAddr::V6(*v6.ip()).to_canonical() {
+            IpAddr::V4(v4) => SocketAddr::new(IpAddr::V4(v4), v6.port()),
+            IpAddr::V6(ip) => SocketAddr::V6(SocketAddrV6::new(
+                ip,
+                v6.port(),
+                v6.flowinfo(),
+                v6.scope_id(),
+            )),
+        },
+    }
+}
+
+/// Parse a stored peer address (IPv4, IPv6, or scoped IPv6 like `fe80::1%en0`
+/// / `fe80::1%3`) into a connectable socket address.
+pub fn peer_socket_addr(raw: &str, port: u16) -> Option<SocketAddr> {
+    let s = raw.trim();
+    if s.is_empty() || port == 0 {
+        return None;
+    }
+    let (ip_part, scope_part) = match s.rsplit_once('%') {
+        Some((ip, scope)) => (ip, Some(scope)),
+        None => (s, None),
+    };
+    let ip = ip_part.parse::<IpAddr>().ok()?.to_canonical();
+    if ip.is_unspecified() || ip.is_multicast() {
+        return None;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_broadcast() {
+                None
+            } else {
+                Some(SocketAddr::new(IpAddr::V4(v4), port))
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_unicast_link_local() {
+                let scope = scope_part?.trim();
+                let scope_id = scope
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|id| *id != 0)
+                    .or_else(|| {
+                        let idx = if_nametoindex(scope);
+                        if idx != 0 {
+                            Some(idx)
+                        } else {
+                            None
+                        }
+                    })?;
+                Some(SocketAddr::V6(SocketAddrV6::new(v6, port, 0, scope_id)))
+            } else {
+                Some(SocketAddr::new(IpAddr::V6(v6), port))
+            }
+        }
+    }
 }
 
 /// Trim a device name and drop loopback placeholders (Android's `gethostname`
@@ -402,6 +584,64 @@ mod tests {
         assert_eq!(normalize_device_name("::1"), "");
         assert_eq!(normalize_device_name("   "), "");
         assert_eq!(normalize_device_name(" Pixel 7 "), "Pixel 7");
+    }
+
+    #[test]
+    fn peer_address_parsing_supports_multihomed_and_scoped_ipv6() {
+        assert_eq!(
+            peer_socket_addr("192.168.1.5", 53319),
+            Some(SocketAddr::from(([192, 168, 1, 5], 53319)))
+        );
+        assert_eq!(
+            peer_socket_addr("10.0.0.8", 53319),
+            Some(SocketAddr::from(([10, 0, 0, 8], 53319)))
+        );
+        assert_eq!(
+            peer_socket_addr("::ffff:192.168.1.9", 53319),
+            Some(SocketAddr::from(([192, 168, 1, 9], 53319)))
+        );
+        let v6 = peer_socket_addr("fe80::1%7", 53319).unwrap();
+        match v6 {
+            SocketAddr::V6(a) => {
+                assert_eq!(a.scope_id(), 7);
+                assert_eq!(a.port(), 53319);
+            }
+            _ => panic!("expected IPv6 socket address"),
+        }
+        assert!(peer_socket_addr("fe80::1", 53319).is_none());
+        assert!(peer_socket_addr("224.0.0.167", 53319).is_none());
+        assert!(peer_socket_addr("255.255.255.255", 53319).is_none());
+        assert!(peer_socket_addr("", 53319).is_none());
+
+        let scoped = socket_ip_string(SocketAddr::V6(SocketAddrV6::new(
+            "fe80::1".parse().unwrap(),
+            53318,
+            0,
+            5,
+        )));
+        assert_eq!(scoped, "fe80::1%5");
+    }
+
+    #[test]
+    fn advertised_addresses_are_filtered_deduped_and_bounded() {
+        let mut raw = vec![
+            "192.168.1.10".into(),
+            "192.168.1.10".into(),
+            "10.0.0.10".into(),
+            "::1".into(),
+            "127.0.0.1".into(),
+            "fe80::1".into(),
+            "224.0.0.1".into(),
+            "not-an-ip".into(),
+            "256.1.1.1".into(),
+        ];
+        raw.extend((0..40).map(|i| format!("10.1.{}.{}", i, i)));
+        let clean = sanitize_advertised_addresses(&raw);
+        assert_eq!(clean[0], "192.168.1.10");
+        assert_eq!(clean[1], "10.0.0.10");
+        assert!(!clean.iter().any(|a| a == "::1" || a.starts_with("127.")));
+        assert!(!clean.iter().any(|a| a.starts_with("fe80:")));
+        assert!(clean.len() <= MAX_PEER_ADDRESSES);
     }
 
     #[test]

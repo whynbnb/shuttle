@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
+use crate::net;
 use crate::protocol::Endpoint;
 
 pub const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
@@ -461,21 +462,67 @@ fn dispatch(ev: &Event) {
 
 // ---- peer helpers ----
 
+/// Merge the observed source address and any advertised local addresses into
+/// a peer's address list.
+///
+/// * New peers advertise their complete local address set: use it (deduped and
+///   bounded), appending the datagram source if it was not listed. This makes
+///   dual-IP / multi-NIC hosts reachable via every address and drops stale
+///   addresses after a network change.
+/// * Legacy peers have no advertised list: keep previously learned addresses
+///   and add the newly observed source at the front.
+fn merge_peer_addresses(
+    existing: &[String],
+    observed: &str,
+    advertised: &[String],
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let push = |addr: &str, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        let addr = addr.trim();
+        if addr.is_empty() || out.len() >= net::MAX_PEER_ADDRESSES {
+            return;
+        }
+        if seen.insert(addr.to_string()) {
+            out.push(addr.to_string());
+        }
+    };
+
+    let observed = observed.trim();
+    if !advertised.is_empty() {
+        for a in advertised {
+            push(a, &mut out, &mut seen);
+        }
+        push(observed, &mut out, &mut seen);
+    } else {
+        // Most recent observed address first so a device that moved networks
+        // tries its new address immediately, while keeping known alternates.
+        if !observed.is_empty() && !existing.iter().any(|a| a == observed) {
+            push(observed, &mut out, &mut seen);
+        }
+        for a in existing {
+            push(a, &mut out, &mut seen);
+        }
+        push(observed, &mut out, &mut seen);
+    }
+    out
+}
+
 pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> bool {
     // Returns whether the observable peer snapshot changed.
+    let mut ep = ep;
+    let observed = addr.trim().to_string();
+    let advertised = net::sanitize_advertised_addresses(&ep.addresses);
+    ep.addresses = advertised.clone();
+
     let mut peers = state.peers.write().await;
     let mut changed = false;
     match peers.get_mut(&ep.device_id) {
         Some(p) => {
             let was_offline = !p.online();
-            // Keep the most recently seen address first and bound the list so
-            // stale addresses from old networks don't pile up forever.
-            if p.addresses.first().map(|a| a != &addr).unwrap_or(true) {
-                p.addresses.retain(|a| a != &addr);
-                p.addresses.insert(0, addr);
-                if p.addresses.len() > 8 {
-                    p.addresses.truncate(8);
-                }
+            let merged = merge_peer_addresses(&p.addresses, &observed, &advertised);
+            if merged != p.addresses {
+                p.addresses = merged;
                 changed = true;
             }
             if p.endpoint.device_name != ep.device_name
@@ -485,6 +532,7 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
                 || p.endpoint.version != ep.version
                 || p.endpoint.room != ep.room
                 || p.endpoint.capabilities != ep.capabilities
+                || p.endpoint.addresses != ep.addresses
             {
                 p.endpoint = ep;
                 changed = true;
@@ -496,11 +544,13 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
             }
         }
         None => {
+            let addresses = merge_peer_addresses(&[], &observed, &advertised);
+            ep.addresses = advertised;
             peers.insert(
                 ep.device_id.clone(),
                 Peer {
                     endpoint: ep,
-                    addresses: vec![addr],
+                    addresses,
                     last_seen: now_ms(),
                     seen_count: 1,
                 },
@@ -640,3 +690,45 @@ impl SpeedMeter {
     }
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advertised_multi_ip_addresses_are_merged_and_stale_ones_replaced() {
+        let advertised = vec!["192.168.1.10".to_string(), "10.0.0.10".to_string()];
+        // Source address is one of the advertised ones: keep stable order.
+        let merged = merge_peer_addresses(&[], "192.168.1.10", &advertised);
+        assert_eq!(merged, advertised);
+
+        // Source from an older/different view is still kept as an extra path.
+        let merged = merge_peer_addresses(&[], "172.16.0.10", &advertised);
+        assert_eq!(merged, vec!["192.168.1.10", "10.0.0.10", "172.16.0.10"]);
+
+        // A new advertised set replaces stale addresses instead of piling up.
+        let next = vec!["192.168.2.10".to_string(), "10.0.0.10".to_string()];
+        let merged = merge_peer_addresses(&merged, "192.168.2.10", &next);
+        assert_eq!(merged, next);
+    }
+
+    #[test]
+    fn legacy_peer_keeps_alternate_addresses_when_source_changes() {
+        let existing = vec!["192.168.1.20".to_string(), "10.0.0.20".to_string()];
+        let merged = merge_peer_addresses(&existing, "10.0.0.20", &[]);
+        // Set is unchanged, so order stays stable (no peer event churn).
+        assert_eq!(merged, existing);
+
+        let merged = merge_peer_addresses(&existing, "172.16.0.20", &[]);
+        assert_eq!(
+            merged,
+            vec!["172.16.0.20", "192.168.1.20", "10.0.0.20"]
+        );
+
+        let many: Vec<String> = (0..40).map(|i| format!("10.2.0.{}", i)).collect();
+        let bounded = merge_peer_addresses(&many, "192.168.9.9", &[]);
+        assert!(bounded.len() <= net::MAX_PEER_ADDRESSES);
+        assert_eq!(bounded[0], "192.168.9.9");
+    }
+}
