@@ -68,6 +68,10 @@ The goal is to fix the two things that hurt LocalSend in practice:
   session id; an interrupted transfer continues where it left off.
 * **Dedup:** files already present (matching a quick size+head+tail fingerprint)
   are skipped entirely.
+* **Android background transfers:** an active transfer (including room outbox
+  jobs waiting for a peer) starts a `dataSync` foreground service with an
+  ongoing notification so Android keeps the Rust sockets alive when the app is
+  backgrounded or the screen turns off.
 
 ## Cross-version compatibility
 

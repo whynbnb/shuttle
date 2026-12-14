@@ -12,6 +12,7 @@ import '../bridge/models.dart';
 import '../bridge/shuttle_core.dart';
 
 const _deviceChannel = MethodChannel('dev.shuttle.shuttle/device');
+const _backgroundChannel = MethodChannel('dev.shuttle.shuttle/background');
 
 /// Returns false for blank or loopback placeholder hostnames. `gethostname`
 /// on Android commonly returns "localhost", which is useless as a peer name.
@@ -71,6 +72,7 @@ class AppState extends ChangeNotifier {
   final Set<String> _unreadRoomKeys = {};
   final Set<String> _deletedRoomKeys = {};
   String? _visibleRoom;
+  bool _backgroundTransferActive = false;
 
   String deviceId = '';
   bool running = false;
@@ -325,6 +327,7 @@ class AppState extends ChangeNotifier {
           _syncRoomFileFromTransfer(t);
         }
         _schedulePersistTransferHistory();
+        _syncBackgroundService();
         break;
       case 'text':
         final t = TextInfo.fromJson(ev['text'] as Map<String, dynamic>);
@@ -444,6 +447,21 @@ class AppState extends ChangeNotifier {
       }
     } catch (_) {
       // Ignore a corrupt/missing history file.
+    }
+  }
+
+  void _syncBackgroundService() {
+    if (!Platform.isAndroid) return;
+    final active = transfers.any((t) => t.isActive);
+    if (active == _backgroundTransferActive) return;
+    _backgroundTransferActive = active;
+    final text = active ? 'Transferring files / 正在传输' : '';
+    try {
+      _backgroundChannel
+          .invokeMethod<void>('setActive', {'active': active, 'text': text})
+          .catchError((_) {});
+    } catch (_) {
+      // Older builds / non-Android platforms may not implement the channel.
     }
   }
 
@@ -870,6 +888,12 @@ class AppState extends ChangeNotifier {
     _persistRoomMessages();
     _transferPersistTimer?.cancel();
     _persistTransferHistory();
+    if (Platform.isAndroid && _backgroundTransferActive) {
+      _backgroundTransferActive = false;
+      try {
+        _backgroundChannel.invokeMethod<void>('setActive', {'active': false});
+      } catch (_) {}
+    }
     _sub?.cancel();
     _core?.dispose();
     _core = null;

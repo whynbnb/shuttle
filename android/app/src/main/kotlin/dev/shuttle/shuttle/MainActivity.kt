@@ -1,6 +1,8 @@
 package dev.shuttle.shuttle
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
@@ -56,6 +58,33 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.shuttle.shuttle/background",
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "setActive") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val active = call.argument<Boolean>("active") ?: false
+            val text = call.argument<String>("text").orEmpty()
+            try {
+                if (active) {
+                    requestNotificationPermissionIfNeeded()
+                    ShuttleForegroundService.start(
+                        applicationContext,
+                        text.ifBlank { "Transferring files / 正在传输" },
+                    )
+                } else {
+                    ShuttleForegroundService.stop(applicationContext)
+                }
+                result.success(null)
+            } catch (t: Throwable) {
+                // Some Android versions restrict starting a foreground service
+                // from the background; the transfer still runs while visible.
+                result.error("background_service", t.message, null)
+            }
+        }
         // Android drops multicast/broadcast packets unless a MulticastLock is
         // held. Shuttle's discovery relies on them, so acquire one for the app's
         // lifetime.
@@ -68,6 +97,19 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Throwable) {
             // WiFi may be unavailable; discovery still works over TCP/unicast.
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        try {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+            }
+        } catch (_: Throwable) {
+            // Notification permission is optional for the transfer itself.
         }
     }
 
