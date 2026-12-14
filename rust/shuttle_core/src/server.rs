@@ -766,7 +766,10 @@ async fn data_loop(
     };
     let progress = state.progress.read().await.get(&transfer_id).cloned();
     let mut dirty = false;
-    let mut last_persist = tokio::time::Instant::now();
+    // Persist the first completed chunk immediately and then checkpoint every
+    // ~500 ms so a hard kill (crash / process death) still resumes instead of
+    // restarting from zero.
+    let mut last_persist: Option<tokio::time::Instant> = None;
 
     loop {
         let (kind, payload) = match read_frame_or_cancel(r, &cancel).await {
@@ -938,10 +941,13 @@ async fn data_loop(
                         }
                     }
                     dirty = true;
-                    if last_persist.elapsed() >= Duration::from_secs(2) {
+                    let due = last_persist
+                        .map(|t| t.elapsed() >= Duration::from_millis(500))
+                        .unwrap_or(true);
+                    if due {
                         persist_session(state, active).await;
                         dirty = false;
-                        last_persist = tokio::time::Instant::now();
+                        last_persist = Some(tokio::time::Instant::now());
                     }
                 }
                 let _ = write_json(
@@ -1098,7 +1104,11 @@ fn save_resume(dir: &Path, key: &str, db: &ResumeDb) {
     let p = dir.join("resume");
     let _ = std::fs::create_dir_all(&p);
     if let Ok(s) = serde_json::to_string(db) {
-        let _ = std::fs::write(p.join(format!("{}.json", key)), s);
+        let tmp = p.join(format!("{}.json.tmp", key));
+        let dst = p.join(format!("{}.json", key));
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(&tmp, dst);
+        }
     }
 }
 

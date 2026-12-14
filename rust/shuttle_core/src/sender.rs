@@ -1120,6 +1120,7 @@ async fn do_send(
 
     state::update_transfer(state, transfer_id, |t| {
         t.status = "active".into();
+        t.done_bytes = initial_total;
         for (i, f) in t.files.iter_mut().enumerate() {
             f.done = f.size.saturating_sub(missing_per_file[i]);
             if f.done >= f.size {

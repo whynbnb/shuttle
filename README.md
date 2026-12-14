@@ -96,6 +96,7 @@ lib/bridge/               Dart FFI bindings + models
 lib/state/, lib/ui/       Flutter app (custom UI)
 scripts/build_rust.sh     builds the core and stages the dylib
 tool/e2e.dart             end-to-end two-core discovery + transfer test
+tool/e2e_reconnect.dart   mid-transfer kill/restart outbox + resume test
 ```
 
 ## Build & run (macOS)
@@ -119,6 +120,14 @@ Spins up two independent cores on separate ports, discovers them, and verifies a
 ```bash
 bash scripts/build_rust.sh
 dart run tool/e2e.dart
+```
+
+A second resilience test kills the receiver mid-transfer (and then the sender
+while its room outbox job is pending), restarts both cores, and verifies the
+persistent outbox and chunk bitmap resume the same transfer byte-for-byte:
+
+```bash
+dart run tool/e2e_reconnect.dart
 ```
 
 ## Notes on the C ABI

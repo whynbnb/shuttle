@@ -202,8 +202,9 @@ UDP 发现包为 JSON `Announce`：
    - 包含旧版基线对端（无 `capabilities`、带未知字段）完成文件传输的集成测试（`server.rs` 内 `legacy_baseline_peer_can_send_file_without_capabilities`）；
    - 包含未来协议版本对端不被拒绝的测试（`future_protocol_version_peer_is_accepted`）。
 2. `dart run tool/e2e.dart`：双核心发现 + 文件/文件夹/文本/聊天室/删除同步端到端通过。
-3. `flutter test`：模型对旧 JSON（缺少 `capabilities`/`version`）与未知字段的解析测试通过。
-4. `flutter analyze` 无 error/warning。
+3. `dart run tool/e2e_reconnect.dart`：传输中途双端被杀后，持久化 outbox 与接收端分块位图断点续传字节级一致。
+4. `flutter test`：模型对旧 JSON（缺少 `capabilities`/`version`）与未知字段的解析测试通过。
+5. `flutter analyze` 无 error/warning。
 
 ### 变更检查清单（冻结后提交前逐项确认）
 
