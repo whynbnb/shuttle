@@ -406,7 +406,11 @@ class _StatusCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            _StatusPill(online: online),
+            _StatusPill(
+              online: online,
+              scanning: state.scanning,
+              timedOut: state.scanTimedOut,
+            ),
           ],
         ),
       ),
@@ -416,13 +420,24 @@ class _StatusCard extends StatelessWidget {
 
 class _StatusPill extends StatelessWidget {
   final int online;
-  const _StatusPill({required this.online});
+  final bool scanning;
+  final bool timedOut;
+  const _StatusPill({
+    required this.online,
+    required this.scanning,
+    required this.timedOut,
+  });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context);
-    final searching = online == 0;
+    final searching = online == 0 && scanning;
+    final label = online > 0
+        ? l10n.onlineCount(online)
+        : searching
+        ? l10n.searchingDevices
+        : l10n.noDevicesFound;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -441,7 +456,7 @@ class _StatusPill extends StatelessWidget {
                 color: scheme.primary,
               ),
             )
-          else
+          else if (online > 0)
             Container(
               width: 8,
               height: 8,
@@ -449,12 +464,17 @@ class _StatusPill extends StatelessWidget {
                 color: scheme.primary,
                 shape: BoxShape.circle,
               ),
+            )
+          else
+            Icon(
+              timedOut
+                  ? Icons.wifi_tethering_off_outlined
+                  : Icons.wifi_tethering_outlined,
+              size: 15,
+              color: scheme.onSurfaceVariant,
             ),
           const SizedBox(width: 8),
-          Text(
-            searching ? l10n.searchingDevices : l10n.onlineCount(online),
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
+          Text(label, style: Theme.of(context).textTheme.labelMedium),
         ],
       ),
     );
@@ -486,7 +506,8 @@ class _Pill extends StatelessWidget {
 class _SectionHeader extends StatelessWidget {
   final String title;
   final int count;
-  const _SectionHeader({required this.title, this.count = 0});
+  final Widget? trailing;
+  const _SectionHeader({required this.title, this.count = 0, this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -506,6 +527,8 @@ class _SectionHeader extends StatelessWidget {
             child: Text('$count', style: theme.textTheme.labelSmall),
           ),
         ],
+        const Spacer(),
+        ?trailing,
       ],
     );
   }
@@ -522,14 +545,33 @@ class _DevicesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SectionHeader(title: l10n.nearbyDevices, count: peers.length),
+        _SectionHeader(
+          title: l10n.nearbyDevices,
+          count: peers.length,
+          trailing: IconButton(
+            tooltip: l10n.scanNow,
+            onPressed: state.scanNow,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.refresh, size: 20),
+          ),
+        ),
         const SizedBox(height: 12),
         if (peers.isEmpty)
-          _EmptyCard(
-            icon: Icons.wifi_tethering_outlined,
-            text: l10n.scanningLan,
-            spinner: true,
-          )
+          state.scanning
+              ? _EmptyCard(
+                  icon: Icons.wifi_tethering_outlined,
+                  text: l10n.scanningLan,
+                  spinner: true,
+                )
+              : _EmptyCard(
+                  icon: Icons.wifi_tethering_off_outlined,
+                  text: l10n.scanBackedOff,
+                  action: TextButton.icon(
+                    onPressed: state.scanNow,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: Text(l10n.scanNow),
+                  ),
+                )
         else
           LayoutBuilder(
             builder: (context, c) {
@@ -556,10 +598,12 @@ class _EmptyCard extends StatelessWidget {
   final IconData icon;
   final String text;
   final bool spinner;
+  final Widget? action;
   const _EmptyCard({
     required this.icon,
     required this.text,
     this.spinner = false,
+    this.action,
   });
 
   @override
@@ -586,10 +630,12 @@ class _EmptyCard extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 text,
+                textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (action != null) ...[const SizedBox(height: 8), action!],
             ],
           ),
         ),

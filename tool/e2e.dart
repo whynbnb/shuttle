@@ -105,6 +105,11 @@ Future<void> main() async {
       platform: 'linux',
     ),
   );
+  if (!core.scanNow()) {
+    stdout.writeln('E2E FAIL: manual scan trigger rejected');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
 
   PeerInfo? peer;
   for (var i = 0; i < 40; i++) {

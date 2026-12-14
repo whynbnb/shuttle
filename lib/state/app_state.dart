@@ -4,11 +4,54 @@ import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../bridge/models.dart';
 import '../bridge/shuttle_core.dart';
+
+const _deviceChannel = MethodChannel('dev.shuttle.shuttle/device');
+
+/// Returns false for blank or loopback placeholder hostnames. `gethostname`
+/// on Android commonly returns "localhost", which is useless as a peer name.
+bool isUsableDeviceName(String? name) {
+  final value = (name ?? '').trim();
+  if (value.isEmpty) return false;
+  final lower = value.toLowerCase();
+  return lower != 'localhost' &&
+      lower != 'localhost.localdomain' &&
+      lower != '127.0.0.1' &&
+      lower != '::1';
+}
+
+/// 'always' | 'fast' | 'medium' | 'slow'. Unknown values fall back to the
+/// platform default: desktop -> fast, mobile/other -> medium.
+String normalizeScanMode(String? mode, {String? platform}) {
+  switch ((mode ?? '').trim().toLowerCase()) {
+    case 'always':
+      return 'always';
+    case 'fast':
+      return 'fast';
+    case 'medium':
+      return 'medium';
+    case 'slow':
+      return 'slow';
+    default:
+      return defaultScanModeForPlatform(platform ?? '');
+  }
+}
+
+String defaultScanModeForPlatform(String platform) {
+  switch (platform.trim().toLowerCase()) {
+    case 'macos':
+    case 'windows':
+    case 'linux':
+      return 'fast';
+    default:
+      return 'medium';
+  }
+}
 
 class AppState extends ChangeNotifier {
   ShuttleCore? _core;
@@ -31,12 +74,15 @@ class AppState extends ChangeNotifier {
   bool running = false;
   bool ready = false;
   String? fatalError;
+  bool scanning = true;
+  bool scanTimedOut = false;
 
   String deviceName = '';
   String downloadDir = '';
   String room = 'shuttle';
   bool autoAccept = true;
   int maxConnections = 8;
+  String scanMode = 'medium';
   int tcpPort = 53319;
   int discoveryPort = 53318;
 
@@ -108,9 +154,16 @@ class AppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final support = await getApplicationSupportDirectory();
 
-      deviceName = prefs.getString('deviceName')?.trim().isNotEmpty == true
-          ? prefs.getString('deviceName')!
-          : _defaultName();
+      final savedName = prefs.getString('deviceName')?.trim();
+      if (isUsableDeviceName(savedName)) {
+        deviceName = savedName!;
+      } else {
+        // Also repairs older installs that persisted "localhost".
+        deviceName = await _defaultName();
+        try {
+          await prefs.setString('deviceName', deviceName);
+        } catch (_) {}
+      }
       final savedDir = prefs.getString('downloadDir')?.trim();
       downloadDir = (savedDir != null && savedDir.isNotEmpty)
           ? savedDir
@@ -131,6 +184,10 @@ class AppState extends ChangeNotifier {
       }
       autoAccept = prefs.getBool('autoAccept') ?? true;
       maxConnections = prefs.getInt('maxConnections') ?? 8;
+      scanMode = normalizeScanMode(
+        prefs.getString('scanMode'),
+        platform: _platformId(),
+      );
       _localeCode = prefs.getString('locale') ?? 'system';
       final savedRoom = prefs.getString('room')?.trim();
       room = (savedRoom != null && savedRoom.isNotEmpty)
@@ -172,6 +229,7 @@ class AppState extends ChangeNotifier {
     dataDir: _dataDir,
     platform: _platformId(),
     room: room,
+    scanMode: scanMode,
   );
 
   String _platformId() {
@@ -183,13 +241,32 @@ class AppState extends ChangeNotifier {
     return 'unknown';
   }
 
-  String _defaultName() {
+  Future<String> _defaultName() async {
+    if (Platform.isAndroid) {
+      try {
+        final name = await _deviceChannel.invokeMethod<String>('deviceName');
+        if (isUsableDeviceName(name)) return name!.trim();
+      } catch (_) {
+        // Fall through to hostname; older builds without the channel still
+        // get the loopback-name guard below.
+      }
+    }
+    if (Platform.isMacOS) {
+      try {
+        final res = await Process.run('scutil', ['--get', 'ComputerName']);
+        final out = (res.stdout as String?)?.trim() ?? '';
+        if (res.exitCode == 0 && isUsableDeviceName(out)) return out;
+      } catch (_) {}
+    }
+    if (Platform.isWindows) {
+      final comp = Platform.environment['COMPUTERNAME']?.trim();
+      if (isUsableDeviceName(comp)) return comp!;
+    }
     try {
       final h = Platform.localHostname.trim();
-      return h.isEmpty ? 'Shuttle Device' : h;
-    } catch (_) {
-      return 'Shuttle Device';
-    }
+      if (isUsableDeviceName(h)) return h;
+    } catch (_) {}
+    return 'Shuttle Device';
   }
 
   Future<String> _defaultDownloadDir() async {
@@ -273,6 +350,10 @@ class AppState extends ChangeNotifier {
           ev['room'] as String? ?? '',
           ev['id'] as String? ?? '',
         );
+        break;
+      case 'scan':
+        scanning = ev['scanning'] as bool? ?? false;
+        scanTimedOut = ev['timed_out'] as bool? ?? false;
         break;
       case 'log':
         logs.insert(
@@ -546,6 +627,15 @@ class AppState extends ChangeNotifier {
 
   void cancel(String transferId) => _core?.cancel(transferId);
 
+  void scanNow() {
+    final ok = _core?.scanNow() ?? false;
+    if (ok) {
+      scanning = true;
+      scanTimedOut = false;
+      notifyListeners();
+    }
+  }
+
   void sendText(String targetId, String text) {
     if (text.trim().isEmpty) return;
     final id = _core?.sendText(targetId, text);
@@ -574,9 +664,13 @@ class AppState extends ChangeNotifier {
     bool? accept,
     int? connections,
     String? room,
+    String? scanMode,
   }) async {
     if (name != null && name.trim().isNotEmpty) deviceName = name.trim();
     if (dir != null && dir.trim().isNotEmpty) downloadDir = dir.trim();
+    if (scanMode != null) {
+      this.scanMode = normalizeScanMode(scanMode, platform: _platformId());
+    }
     if (room != null && room.trim().isNotEmpty) {
       final newRoom = room.trim();
       if (newRoom != this.room) {
@@ -596,6 +690,7 @@ class AppState extends ChangeNotifier {
     await prefs.setString('room', this.room);
     await prefs.setBool('autoAccept', autoAccept);
     await prefs.setInt('maxConnections', maxConnections);
+    await prefs.setString('scanMode', this.scanMode);
 
     _core?.setConfig(_buildConfig());
     notifyListeners();

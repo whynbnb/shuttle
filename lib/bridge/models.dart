@@ -282,6 +282,7 @@ class CoreConfig {
   final String dataDir;
   final String platform;
   final String room;
+  final String scanMode;
 
   CoreConfig({
     required this.deviceName,
@@ -293,6 +294,7 @@ class CoreConfig {
     required this.dataDir,
     required this.platform,
     this.room = 'shuttle',
+    this.scanMode = 'medium',
   });
 
   Map<String, dynamic> toJson() => {
@@ -305,6 +307,7 @@ class CoreConfig {
     'data_dir': dataDir,
     'platform': platform,
     'room': room,
+    'scan_mode': scanMode,
   };
 }
 

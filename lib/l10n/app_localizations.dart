@@ -272,6 +272,78 @@ abstract class AppLocalizations {
   /// **'Searching for devices…'**
   String get searchingDevices;
 
+  /// No description provided for @noDevicesFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No devices found'**
+  String get noDevicesFound;
+
+  /// No description provided for @scanBackedOff.
+  ///
+  /// In en, this message translates to:
+  /// **'No devices found. Background scanning is now less frequent.'**
+  String get scanBackedOff;
+
+  /// No description provided for @scanNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan for devices'**
+  String get scanNow;
+
+  /// No description provided for @scanMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Discovery scan'**
+  String get scanMode;
+
+  /// No description provided for @scanModeAlways.
+  ///
+  /// In en, this message translates to:
+  /// **'Always'**
+  String get scanModeAlways;
+
+  /// No description provided for @scanModeFast.
+  ///
+  /// In en, this message translates to:
+  /// **'Fast'**
+  String get scanModeFast;
+
+  /// No description provided for @scanModeMedium.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium'**
+  String get scanModeMedium;
+
+  /// No description provided for @scanModeSlow.
+  ///
+  /// In en, this message translates to:
+  /// **'Slow'**
+  String get scanModeSlow;
+
+  /// No description provided for @scanModeAlwaysDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep scanning continuously (every 1 s).'**
+  String get scanModeAlwaysDesc;
+
+  /// No description provided for @scanModeFastDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan every 1 s for the first minute, then every 5 s.'**
+  String get scanModeFastDesc;
+
+  /// No description provided for @scanModeMediumDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan every 1 s for the first 30 s, then every 15 s.'**
+  String get scanModeMediumDesc;
+
+  /// No description provided for @scanModeSlowDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan every 1 s for the first 15 s, then every 30 s.'**
+  String get scanModeSlowDesc;
+
   /// No description provided for @onlineCount.
   ///
   /// In en, this message translates to:

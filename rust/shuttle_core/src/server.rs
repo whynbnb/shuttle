@@ -1308,6 +1308,7 @@ mod tests {
                 data_dir: data_dir.to_string_lossy().to_string(),
                 platform: "linux".into(),
                 room: "shuttle".into(),
+                scan_mode: "medium".into(),
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
             peers: RwLock::new(HashMap::new()),
@@ -1317,6 +1318,8 @@ mod tests {
             cancel: RwLock::new(HashMap::new()),
             recv_cancel: RwLock::new(HashMap::new()),
             pending: tokio::sync::Mutex::new(HashMap::new()),
+            scan_notify: tokio::sync::Notify::new(),
+            peer_notify: tokio::sync::Notify::new(),
             event_tx: tx,
         })
     }

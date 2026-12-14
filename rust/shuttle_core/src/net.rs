@@ -72,6 +72,24 @@ pub fn interfaces() -> Vec<Iface> {
     out
 }
 
+/// Trim a device name and drop loopback placeholders (Android's `gethostname`
+/// often returns "localhost"). Returns an empty string when unusable so
+/// callers can pick their own fallback.
+pub fn normalize_device_name(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let lower = s.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "localhost" | "localhost.localdomain" | "127.0.0.1" | "::1"
+    ) {
+        return String::new();
+    }
+    s.to_string()
+}
+
 pub fn hostname() -> String {
     let mut buf = [0u8; 256];
     let r = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut std::os::raw::c_char, buf.len()) };
@@ -79,7 +97,7 @@ pub fn hostname() -> String {
         return "Shuttle Device".into();
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    let s = String::from_utf8_lossy(&buf[..end]).trim().to_string();
+    let s = normalize_device_name(&String::from_utf8_lossy(&buf[..end]));
     if s.is_empty() {
         "Shuttle Device".into()
     } else {
@@ -374,6 +392,16 @@ mod tests {
         assert!(rels.contains("pics/x.txt"));
         assert!(rels.contains("pics (2)/x.txt"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn device_name_rejects_loopback_placeholders() {
+        assert_eq!(normalize_device_name("localhost"), "");
+        assert_eq!(normalize_device_name("  LOCALHOST.localdomain "), "");
+        assert_eq!(normalize_device_name("127.0.0.1"), "");
+        assert_eq!(normalize_device_name("::1"), "");
+        assert_eq!(normalize_device_name("   "), "");
+        assert_eq!(normalize_device_name(" Pixel 7 "), "Pixel 7");
     }
 
     #[test]

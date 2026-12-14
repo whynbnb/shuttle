@@ -25,6 +25,9 @@ typedef _StopDart = void Function();
 typedef _NoArgJsonC = Pointer<Utf8> Function();
 typedef _NoArgJsonDart = Pointer<Utf8> Function();
 
+typedef _NoArgIntC = Int32 Function();
+typedef _NoArgIntDart = int Function();
+
 typedef _SendC = Pointer<Utf8> Function(Pointer<Utf8> payload);
 typedef _SendDart = Pointer<Utf8> Function(Pointer<Utf8> payload);
 
@@ -78,6 +81,8 @@ class ShuttleCore {
       .lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_device_name');
   late final _StrArgDart _setConfig = _lib
       .lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_config');
+  late final _NoArgIntDart _scanNow = _lib
+      .lookupFunction<_NoArgIntC, _NoArgIntDart>('shuttle_scan_now');
   late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>(
     'shuttle_string_free',
   );
@@ -285,6 +290,8 @@ class ShuttleCore {
     _setDeviceName(p);
     malloc.free(p);
   }
+
+  bool scanNow() => _scanNow() == 0;
 
   void setConfig(CoreConfig config) {
     final p = jsonEncode(config.toJson()).toNativeUtf8();

@@ -39,6 +39,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late String _dir = widget.state.downloadDir;
   late bool _autoAccept = widget.state.autoAccept;
   late double _connections = widget.state.maxConnections.toDouble();
+  late String _scanMode = normalizeScanMode(
+    widget.state.scanMode,
+    platform: widget.state.platform,
+  );
 
   @override
   void dispose() {
@@ -156,6 +160,58 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
             ),
             const SizedBox(height: 16),
+            Text(l10n.scanMode, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: 'always',
+                      label: Text(l10n.scanModeAlways),
+                    ),
+                    ButtonSegment(
+                      value: 'fast',
+                      label: Text(l10n.scanModeFast),
+                    ),
+                    ButtonSegment(
+                      value: 'medium',
+                      label: Text(l10n.scanModeMedium),
+                    ),
+                    ButtonSegment(
+                      value: 'slow',
+                      label: Text(l10n.scanModeSlow),
+                    ),
+                  ],
+                  selected: {_scanMode},
+                  onSelectionChanged: (s) {
+                    setState(
+                      () => _scanMode = normalizeScanMode(
+                        s.first,
+                        platform: widget.state.platform,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _scanMode == 'always'
+                  ? l10n.scanModeAlwaysDesc
+                  : _scanMode == 'fast'
+                  ? l10n.scanModeFastDesc
+                  : _scanMode == 'slow'
+                  ? l10n.scanModeSlowDesc
+                  : l10n.scanModeMediumDesc,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               value: _autoAccept,
@@ -201,6 +257,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     room: _room.text,
                     accept: _autoAccept,
                     connections: _connections.round(),
+                    scanMode: _scanMode,
                   );
                   if (context.mounted) Navigator.pop(context);
                 },

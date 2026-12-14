@@ -15,6 +15,42 @@ pub const TCP_PORT: u16 = 53319;
 pub const MULTICAST_V4: [u8; 4] = [224, 0, 0, 167];
 pub const MULTICAST_V6: &str = "ff02::167";
 
+pub const SCAN_MODE_ALWAYS: &str = "always";
+pub const SCAN_MODE_FAST: &str = "fast";
+pub const SCAN_MODE_MEDIUM: &str = "medium";
+pub const SCAN_MODE_SLOW: &str = "slow";
+
+pub fn is_desktop_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "macos" | "windows" | "linux"
+    )
+}
+
+/// Desktop defaults to fast, mobile/default fallback to medium.
+pub fn default_scan_mode_for_platform(platform: &str) -> String {
+    if is_desktop_platform(platform) {
+        SCAN_MODE_FAST.to_string()
+    } else {
+        SCAN_MODE_MEDIUM.to_string()
+    }
+}
+
+/// Unknown/legacy values fall back to the platform default strategy.
+pub fn normalize_scan_mode_for_platform(raw: &str, platform: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        SCAN_MODE_ALWAYS => SCAN_MODE_ALWAYS.to_string(),
+        SCAN_MODE_FAST => SCAN_MODE_FAST.to_string(),
+        SCAN_MODE_MEDIUM => SCAN_MODE_MEDIUM.to_string(),
+        SCAN_MODE_SLOW => SCAN_MODE_SLOW.to_string(),
+        _ => default_scan_mode_for_platform(platform),
+    }
+}
+
+pub fn normalize_scan_mode(raw: &str) -> String {
+    normalize_scan_mode_for_platform(raw, "")
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -53,11 +89,15 @@ pub struct Config {
     pub platform: String,
     #[serde(default = "crate::protocol::default_room")]
     pub room: String,
+    #[serde(default)]
+    pub scan_mode: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         let host = crate::net::hostname();
+        let platform = std::env::consts::OS.to_string();
+        let scan_mode = default_scan_mode_for_platform(&platform);
         Config {
             device_name: host,
             download_dir: dirs::download_dir()
@@ -73,8 +113,9 @@ impl Default for Config {
                 .join("shuttle")
                 .to_string_lossy()
                 .to_string(),
-            platform: std::env::consts::OS.to_string(),
+            platform,
             room: crate::protocol::default_room(),
+            scan_mode,
         }
     }
 }
@@ -202,6 +243,9 @@ pub enum Event {
     IncomingClosed { transfer_id: String },
     /// Another room member deleted a chat history entry.
     RoomDelete { room: String, id: String },
+    /// Discovery scan activity: `scanning` while the aggressive window is
+    /// active; `timed_out` once it backed off without finding any online peer.
+    Scan { scanning: bool, timed_out: bool },
     Log { level: String, message: String },
 }
 
@@ -261,6 +305,11 @@ pub struct AppState {
     /// transfer id can never overwrite a local outgoing transfer's flag).
     pub recv_cancel: RwLock<HashMap<String, Arc<AtomicBool>>>,
     pub pending: tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// Wakes the discovery announcer for a user-triggered scan.
+    pub scan_notify: tokio::sync::Notify,
+    /// Wakes the announcer when a peer is newly seen so it can switch from
+    /// low-frequency background probes to the normal online heartbeat.
+    pub peer_notify: tokio::sync::Notify,
     pub event_tx: mpsc::UnboundedSender<Event>,
 }
 
@@ -345,6 +394,8 @@ pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>
         cancel: RwLock::new(HashMap::new()),
         recv_cancel: RwLock::new(HashMap::new()),
         pending: tokio::sync::Mutex::new(HashMap::new()),
+        scan_notify: tokio::sync::Notify::new(),
+        peer_notify: tokio::sync::Notify::new(),
         event_tx: tx,
     });
     if let Ok(mut slot) = STATE.lock() {
@@ -456,6 +507,9 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
             );
             changed = true;
         }
+    }
+    if changed {
+        state.peer_notify.notify_one();
     }
     changed
 }

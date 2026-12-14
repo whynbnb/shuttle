@@ -30,6 +30,14 @@ The goal is to fix the two things that hurt LocalSend in practice:
   enough to populate both device lists.
 * **Remembered peers** are persisted to `peers.json` and unicast-probed on
   startup (each on its *own* discovery port), so relaunches reconnect instantly.
+* **Scan modes + timeout + manual rescan:** selectable in settings:
+  * **Always:** keep scanning at 1 Hz continuously;
+  * **Fast (desktop default):** 1 Hz for the first 60 s, then every 5 s;
+  * **Medium (mobile default):** 1 Hz for the first 30 s, then every 15 s;
+  * **Slow:** 1 Hz for the first 15 s, then every 30 s.
+  Passive replies still discover devices in every mode. The home page refresh
+  button (or `shuttle_scan_now`) triggers an immediate scan and reopens the
+  active window for the selected mode.
 
 ### Fast transfers
 

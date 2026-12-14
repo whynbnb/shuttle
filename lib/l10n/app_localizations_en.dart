@@ -105,6 +105,46 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchingDevices => 'Searching for devices…';
 
   @override
+  String get noDevicesFound => 'No devices found';
+
+  @override
+  String get scanBackedOff =>
+      'No devices found. Background scanning is now less frequent.';
+
+  @override
+  String get scanNow => 'Scan for devices';
+
+  @override
+  String get scanMode => 'Discovery scan';
+
+  @override
+  String get scanModeAlways => 'Always';
+
+  @override
+  String get scanModeFast => 'Fast';
+
+  @override
+  String get scanModeMedium => 'Medium';
+
+  @override
+  String get scanModeSlow => 'Slow';
+
+  @override
+  String get scanModeAlwaysDesc => 'Keep scanning continuously (every 1 s).';
+
+  @override
+  String get scanModeFastDesc =>
+      'Scan every 1 s for the first minute, then every 5 s.';
+
+  @override
+  String get scanModeMediumDesc =>
+      'Scan every 1 s for the first 30 s, then every 15 s.';
+
+  @override
+  String get scanModeSlowDesc =>
+      'Scan every 1 s for the first 15 s, then every 30 s.';
+
+  @override
   String onlineCount(int count) {
     return '$count online';
   }

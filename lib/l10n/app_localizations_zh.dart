@@ -103,6 +103,42 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchingDevices => '正在搜索设备…';
 
   @override
+  String get noDevicesFound => '未找到设备';
+
+  @override
+  String get scanBackedOff => '未找到设备，已降低后台扫描频率';
+
+  @override
+  String get scanNow => '扫描设备';
+
+  @override
+  String get scanMode => '设备扫描';
+
+  @override
+  String get scanModeAlways => '一直';
+
+  @override
+  String get scanModeFast => '快速';
+
+  @override
+  String get scanModeMedium => '中';
+
+  @override
+  String get scanModeSlow => '慢';
+
+  @override
+  String get scanModeAlwaysDesc => '一直扫描（每 1 秒一次）。';
+
+  @override
+  String get scanModeFastDesc => '前 1 分钟每 1 秒扫描一次，之后每 5 秒一次。';
+
+  @override
+  String get scanModeMediumDesc => '前 30 秒每 1 秒扫描一次，之后每 15 秒一次。';
+
+  @override
+  String get scanModeSlowDesc => '前 15 秒每 1 秒扫描一次，之后每 30 秒一次。';
+
+  @override
   String onlineCount(int count) {
     return '在线 $count 台';
   }

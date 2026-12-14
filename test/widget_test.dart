@@ -34,6 +34,31 @@ void main() {
     expect(t.isSend, true);
   });
 
+  test('device name guards against loopback placeholders', () {
+    expect(isUsableDeviceName('Pixel 7'), isTrue);
+    expect(isUsableDeviceName('Tom\'s Phone'), isTrue);
+    expect(isUsableDeviceName(''), isFalse);
+    expect(isUsableDeviceName('   '), isFalse);
+    expect(isUsableDeviceName('localhost'), isFalse);
+    expect(isUsableDeviceName('LOCALHOST.localdomain'), isFalse);
+    expect(isUsableDeviceName('127.0.0.1'), isFalse);
+    expect(isUsableDeviceName('::1'), isFalse);
+  });
+
+  test('scan mode accepts all tiers and uses platform defaults', () {
+    expect(normalizeScanMode(null), 'medium');
+    expect(normalizeScanMode(null, platform: 'android'), 'medium');
+    expect(normalizeScanMode(null, platform: 'ios'), 'medium');
+    expect(normalizeScanMode(null, platform: 'macos'), 'fast');
+    expect(normalizeScanMode(null, platform: 'windows'), 'fast');
+    expect(normalizeScanMode(null, platform: 'linux'), 'fast');
+    expect(normalizeScanMode('unknown', platform: 'macos'), 'fast');
+    expect(normalizeScanMode('ALWAYS'), 'always');
+    expect(normalizeScanMode('FAST'), 'fast');
+    expect(normalizeScanMode(' medium '), 'medium');
+    expect(normalizeScanMode(' slow '), 'slow');
+  });
+
   test('PeerInfo parses compatibility fields and tolerates legacy JSON', () {
     final modern = PeerInfo.fromJson({
       'id': 'p1',

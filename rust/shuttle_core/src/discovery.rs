@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
@@ -8,7 +8,110 @@ use tokio::task::JoinSet;
 
 use crate::net;
 use crate::protocol::{self, Announce, Endpoint, VERSION};
-use crate::state::{self, emit_peers, upsert_peer, AppState, MULTICAST_V4, MULTICAST_V6};
+use crate::state::{self, emit_peers, upsert_peer, AppState, Event, MULTICAST_V4, MULTICAST_V6};
+
+/// Active discovery cadence.
+const ACTIVE_SCAN_INTERVAL: Duration = Duration::from_secs(1);
+/// Once peers are online, a relaxed heartbeat keeps their presence fresh.
+const PEER_SCAN_INTERVAL: Duration = Duration::from_secs(5);
+/// Fast: scan aggressively for 1 minute, then every 5 s.
+const FAST_ACTIVE_WINDOW: Duration = Duration::from_secs(60);
+const FAST_IDLE_INTERVAL: Duration = Duration::from_secs(5);
+/// Medium (mobile default): scan aggressively for 30 s, then every 15 s.
+const MEDIUM_ACTIVE_WINDOW: Duration = Duration::from_secs(30);
+const MEDIUM_IDLE_INTERVAL: Duration = Duration::from_secs(15);
+/// Slow: 15 s active window, then every 30 s.
+const SLOW_ACTIVE_WINDOW: Duration = Duration::from_secs(15);
+const SLOW_IDLE_INTERVAL: Duration = Duration::from_secs(30);
+const KNOWN_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScanMode {
+    /// Always scan at 1 Hz.
+    Always,
+    /// 1 minute active window, then every 5 s.
+    Fast,
+    /// 30 s active window, then every 15 s.
+    Medium,
+    /// 15 s active window, then every 30 s.
+    Slow,
+}
+
+impl ScanMode {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            state::SCAN_MODE_ALWAYS => ScanMode::Always,
+            state::SCAN_MODE_FAST => ScanMode::Fast,
+            state::SCAN_MODE_SLOW => ScanMode::Slow,
+            _ => ScanMode::Medium,
+        }
+    }
+
+    fn active_window(self) -> Duration {
+        match self {
+            ScanMode::Always => Duration::ZERO,
+            ScanMode::Fast => FAST_ACTIVE_WINDOW,
+            ScanMode::Medium => MEDIUM_ACTIVE_WINDOW,
+            ScanMode::Slow => SLOW_ACTIVE_WINDOW,
+        }
+    }
+
+    fn idle_interval(self) -> Duration {
+        match self {
+            ScanMode::Always => ACTIVE_SCAN_INTERVAL,
+            ScanMode::Fast => FAST_IDLE_INTERVAL,
+            ScanMode::Medium => MEDIUM_IDLE_INTERVAL,
+            ScanMode::Slow => SLOW_IDLE_INTERVAL,
+        }
+    }
+}
+
+struct ScanPolicy {
+    mode: ScanMode,
+    active_until: Instant,
+}
+
+impl ScanPolicy {
+    fn new(now: Instant, mode: ScanMode) -> Self {
+        ScanPolicy {
+            mode,
+            active_until: now + mode.active_window(),
+        }
+    }
+
+    fn set_mode(&mut self, mode: ScanMode, now: Instant) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.active_until = now + mode.active_window();
+        }
+    }
+
+    fn trigger(&mut self, now: Instant) {
+        self.active_until = now + self.mode.active_window();
+    }
+
+    fn is_active(&self, now: Instant) -> bool {
+        self.mode == ScanMode::Always || now < self.active_until
+    }
+
+    fn state(&self, now: Instant, has_online_peers: bool) -> (bool, bool) {
+        if self.mode == ScanMode::Always {
+            return (true, false);
+        }
+        let scanning = self.is_active(now);
+        (scanning, !scanning && !has_online_peers)
+    }
+
+    fn interval(&self, now: Instant, has_online_peers: bool) -> Duration {
+        if self.mode == ScanMode::Always || self.is_active(now) {
+            ACTIVE_SCAN_INTERVAL
+        } else if has_online_peers {
+            PEER_SCAN_INTERVAL
+        } else {
+            self.mode.idle_interval()
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct KnownPeer {
@@ -206,12 +309,19 @@ async fn announcer(
     v6: Option<Arc<UdpSocket>>,
     known: Vec<KnownPeer>,
 ) {
-    let mut tick: u64 = 0;
+    let initial_mode = {
+        let cfg = state.config.read().await;
+        ScanMode::parse(&cfg.scan_mode)
+    };
+    let mut policy = ScanPolicy::new(Instant::now(), initial_mode);
+    let mut last_scan_state: Option<(bool, bool)> = None;
     let mut known_list = known;
     let mut known_addrs: Vec<(Ipv4Addr, u16)> = known_to_addrs(&known_list);
+    let mut last_known_refresh: Option<Instant> = None;
 
     loop {
         let cfg = state.config.read().await.clone();
+        policy.set_mode(ScanMode::parse(&cfg.scan_mode), Instant::now());
         let port = cfg.discovery_port;
         let ep = Endpoint {
             device_id: state.device_id.clone(),
@@ -271,7 +381,11 @@ async fn announcer(
         // Merge live peers into the remembered list instead of replacing it:
         // an initial empty live table must never wipe persisted peers, and
         // offline peers stay probe-able so they can reconnect after a restart.
-        if tick == 0 || tick % 6 == 0 {
+        let now_after_send = Instant::now();
+        if last_known_refresh
+            .map(|t| now_after_send.duration_since(t) >= KNOWN_REFRESH_INTERVAL)
+            .unwrap_or(true)
+        {
             let peers = state.peers.read().await;
             for p in peers.values() {
                 let kp = KnownPeer {
@@ -294,16 +408,146 @@ async fn announcer(
             }
             // Do not persist an empty list at startup before discovery had a
             // chance to see any peer; keep the file from the previous run.
-            if tick > 0 || !known_list.is_empty() {
+            if last_known_refresh.is_some() || !known_list.is_empty() {
                 save_known(&cfg.data_path(), &known_list);
             }
             known_addrs = known_to_addrs(&known_list);
+            last_known_refresh = Some(now_after_send);
         }
 
-        tick += 1;
-        // Aggressive for the first ~15s, then relaxed.
-        let interval = if tick < 15 { 1 } else { 5 };
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        let now = Instant::now();
+        let has_online_peers = {
+            let peers = state.peers.read().await;
+            peers.values().any(|p| p.online())
+        };
+        let scan_state = policy.state(now, has_online_peers);
+        if last_scan_state != Some(scan_state) {
+            let (scanning, timed_out) = scan_state;
+            last_scan_state = Some(scan_state);
+            state::emit(&state, Event::Scan { scanning, timed_out });
+            if timed_out {
+                state::log(
+                    &state,
+                    "info",
+                    format!(
+                        "discovery timeout ({} mode): no devices found, slowing scan frequency",
+                        state::normalize_scan_mode(&cfg.scan_mode)
+                    ),
+                );
+            }
+        }
+        let interval = policy.interval(now, has_online_peers);
+        let sent_at = now;
+        let mut deadline = sent_at + interval;
+        loop {
+            let wait_now = Instant::now();
+            if wait_now >= deadline {
+                break;
+            }
+            let sleep = tokio::time::sleep(deadline - wait_now);
+            tokio::pin!(sleep);
+            tokio::select! {
+                _ = &mut sleep => break,
+                _ = state.scan_notify.notified() => {
+                    // Manual scan / strategy change: send immediately and
+                    // reopen the aggressive discovery window.
+                    policy.trigger(Instant::now());
+                    break;
+                }
+                _ = state.peer_notify.notified() => {
+                    // A peer was just discovered passively. Do not send
+                    // immediately (that would ping-pong announces); just
+                    // shorten the wait to the normal online heartbeat so the
+                    // 12 s online TTL never expires between background probes.
+                    let has_online = {
+                        let peers = state.peers.read().await;
+                        peers.values().any(|p| p.online())
+                    };
+                    let candidate = sent_at + policy.interval(Instant::now(), has_online);
+                    if candidate < deadline {
+                        deadline = candidate;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_scan_policy_is_1m_then_5s() {
+        let now = Instant::now();
+        let mut policy = ScanPolicy::new(now, ScanMode::Fast);
+        assert_eq!(policy.state(now, false), (true, false));
+        assert_eq!(policy.interval(now, false), ACTIVE_SCAN_INTERVAL);
+        assert_eq!(policy.state(now + Duration::from_secs(59), false), (true, false));
+
+        let expired = now + FAST_ACTIVE_WINDOW;
+        assert_eq!(policy.state(expired, false), (false, true));
+        assert_eq!(policy.interval(expired, false), Duration::from_secs(5));
+        assert_eq!(policy.interval(expired, true), PEER_SCAN_INTERVAL);
+
+        // A manual scan reopens the full active window.
+        policy.trigger(expired);
+        assert_eq!(policy.state(expired, false), (true, false));
+        assert_eq!(policy.interval(expired, false), ACTIVE_SCAN_INTERVAL);
+        assert!(!policy.is_active(expired + FAST_ACTIVE_WINDOW));
+    }
+
+    #[test]
+    fn medium_scan_policy_is_30s_then_15s() {
+        let now = Instant::now();
+        let mut policy = ScanPolicy::new(now, ScanMode::Medium);
+        assert_eq!(policy.state(now + Duration::from_secs(29), false), (true, false));
+
+        let expired = now + MEDIUM_ACTIVE_WINDOW;
+        assert_eq!(policy.state(expired, false), (false, true));
+        assert_eq!(policy.interval(expired, false), Duration::from_secs(15));
+        assert_eq!(policy.state(expired, true), (false, false));
+        assert_eq!(policy.interval(expired, true), PEER_SCAN_INTERVAL);
+    }
+
+    #[test]
+    fn always_and_slow_scan_policies_match_their_definitions() {
+        let now = Instant::now();
+
+        // Always: keep scanning at 1 Hz forever.
+        let always = ScanPolicy::new(now, ScanMode::Always);
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(always.state(later, false), (true, false));
+        assert_eq!(always.interval(later, false), ACTIVE_SCAN_INTERVAL);
+
+        // Slow: 15 s active window, then 30 s background probes.
+        let mut slow = ScanPolicy::new(now, ScanMode::Slow);
+        assert_eq!(slow.state(now + Duration::from_secs(14), false), (true, false));
+        let expired = now + SLOW_ACTIVE_WINDOW;
+        assert_eq!(slow.state(expired, false), (false, true));
+        assert_eq!(slow.interval(expired, false), Duration::from_secs(30));
+
+        // Switching strategy resets the active window for the new mode.
+        slow.set_mode(ScanMode::Medium, expired);
+        assert_eq!(slow.state(expired, false), (true, false));
+        assert_eq!(slow.interval(expired, false), ACTIVE_SCAN_INTERVAL);
+        slow.set_mode(ScanMode::Fast, expired);
+        assert_eq!(slow.state(expired, false), (true, false));
+        assert_eq!(
+            slow.state(expired + FAST_ACTIVE_WINDOW, false),
+            (false, true)
+        );
+        assert_eq!(
+            slow.interval(expired + FAST_ACTIVE_WINDOW, false),
+            Duration::from_secs(5)
+        );
+
+        // Platform defaults: desktop -> fast, mobile -> medium.
+        assert_eq!(state::default_scan_mode_for_platform("macos"), "fast");
+        assert_eq!(state::default_scan_mode_for_platform("windows"), "fast");
+        assert_eq!(state::default_scan_mode_for_platform("linux"), "fast");
+        assert_eq!(state::default_scan_mode_for_platform("android"), "medium");
+        assert_eq!(state::default_scan_mode_for_platform("ios"), "medium");
     }
 }
 

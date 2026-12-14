@@ -170,7 +170,7 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
             serde_json::json!({ "ok": false, "error": "ports must be non-zero" }).to_string(),
         );
     }
-    cfg.device_name = cfg.device_name.trim().to_string();
+    cfg.device_name = crate::net::normalize_device_name(&cfg.device_name);
     if cfg.device_name.is_empty() {
         cfg.device_name = crate::net::hostname();
     }
@@ -190,6 +190,7 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
     if cfg.room.is_empty() {
         cfg.room = protocol::default_room();
     }
+    cfg.scan_mode = state::normalize_scan_mode_for_platform(&cfg.scan_mode, &cfg.platform);
     cfg.max_connections = cfg.max_connections.clamp(1, 64);
 
     // Support hot restart / repeated start calls cleanly: stop the previous
@@ -559,6 +560,15 @@ pub extern "C" fn shuttle_respond(transfer_id: *const c_char, accept: i32) -> i3
     }
 }
 
+/// Trigger an immediate discovery scan and reopen the aggressive scan window.
+/// Returns 0 on success, -1 if the core is not running.
+#[no_mangle]
+pub extern "C" fn shuttle_scan_now() -> i32 {
+    let Some(state) = state::state() else { return -1 };
+    state.scan_notify.notify_one();
+    0
+}
+
 #[no_mangle]
 pub extern "C" fn shuttle_set_device_name(name: *const c_char) -> i32 {
     let name = unsafe { cstr_to_string(name) };
@@ -589,16 +599,28 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
     if name.is_empty() || dir.is_empty() || room.is_empty() {
         return -1;
     }
+    let platform = if new_cfg.platform.trim().is_empty() {
+        std::env::consts::OS.to_string()
+    } else {
+        new_cfg.platform.clone()
+    };
+    let scan_mode = state::normalize_scan_mode_for_platform(&new_cfg.scan_mode, &platform);
+    let mut scan_mode_changed = false;
     rt().block_on(async {
         {
             let mut cfg = state.config.write().await;
+            scan_mode_changed = cfg.scan_mode != scan_mode;
             cfg.device_name = name;
             cfg.download_dir = dir;
             cfg.auto_accept = new_cfg.auto_accept;
             cfg.max_connections = new_cfg.max_connections.clamp(1, 64);
             cfg.room = room;
+            cfg.scan_mode = scan_mode;
             // tcp_port / discovery_port stay bound to the sockets opened at
             // startup, so changing them here would desynchronize listeners.
+        }
+        if scan_mode_changed {
+            state.scan_notify.notify_one();
         }
         state::emit_peers(&state).await;
     });
