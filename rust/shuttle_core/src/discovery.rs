@@ -596,6 +596,8 @@ mod tests {
                 room: "shuttle".into(),
                 scan_mode: "medium".into(),
                 trusted_devices: Vec::new(),
+                organize_by_sender: false,
+                max_receive_bytes: 0,
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),

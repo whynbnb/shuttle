@@ -487,6 +487,7 @@ fn is_permanent_send_error(msg: &str) -> bool {
         "bad chunk",
         "chunk too large",
         "chunk transfer id mismatch",
+        "exceeds receiver size limit",
     ];
     PATTERNS.iter().any(|p| m.contains(p))
 }

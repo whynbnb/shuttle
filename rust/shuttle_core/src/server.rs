@@ -364,7 +364,26 @@ async fn handle_control(
     }
 
     let cfg = state.config.read().await.clone();
-    let dest_root = PathBuf::from(&cfg.download_dir);
+    if cfg.max_receive_bytes > 0 {
+        let total: u64 = manifest.files.iter().map(|f| f.size).sum();
+        if total > cfg.max_receive_bytes {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "too_large".into(),
+                    message: "transfer exceeds receiver size limit".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+    }
+    let dest_root = if cfg.organize_by_sender {
+        PathBuf::from(&cfg.download_dir).join(net::sanitize(&hello.device_name))
+    } else {
+        PathBuf::from(&cfg.download_dir)
+    };
 
     // Approval happens *before* touching the filesystem: declining must not
     // create directories or sparse files on disk.
@@ -1330,6 +1349,8 @@ mod tests {
                 room: "shuttle".into(),
                 scan_mode: "medium".into(),
                 trusted_devices: Vec::new(),
+                organize_by_sender: false,
+                max_receive_bytes: 0,
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),

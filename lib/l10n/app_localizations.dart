@@ -685,6 +685,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No trusted devices yet'**
   String get noTrustedDevices;
+
+  /// No description provided for @organizeBySender.
+  ///
+  /// In en, this message translates to:
+  /// **'Group files by sender'**
+  String get organizeBySender;
+
+  /// No description provided for @organizeBySenderSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Save incoming files into a subfolder named after the sending device'**
+  String get organizeBySenderSubtitle;
+
+  /// No description provided for @receiveSizeLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Max receive size per transfer'**
+  String get receiveSizeLimit;
+
+  /// No description provided for @receiveSizeUnlimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited'**
+  String get receiveSizeUnlimited;
+
+  /// No description provided for @receiveSizeMb.
+  ///
+  /// In en, this message translates to:
+  /// **'{size}'**
+  String receiveSizeMb(String size);
 }
 
 class _AppLocalizationsDelegate

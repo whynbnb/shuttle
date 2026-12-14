@@ -310,6 +310,8 @@ class CoreConfig {
   final String room;
   final String scanMode;
   final List<String> trustedDevices;
+  final bool organizeBySender;
+  final int maxReceiveBytes;
 
   CoreConfig({
     required this.deviceName,
@@ -323,6 +325,8 @@ class CoreConfig {
     this.room = 'shuttle',
     this.scanMode = 'medium',
     this.trustedDevices = const [],
+    this.organizeBySender = false,
+    this.maxReceiveBytes = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -337,6 +341,8 @@ class CoreConfig {
     'room': room,
     'scan_mode': scanMode,
     'trusted_devices': trustedDevices,
+    'organize_by_sender': organizeBySender,
+    'max_receive_bytes': maxReceiveBytes,
   };
 }
 

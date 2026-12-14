@@ -108,5 +108,12 @@
   "trustDevice": "信任此设备",
   "trustDeviceHint": "以后自动接收来自该设备的文件",
   "trustedDevices": "可信设备",
-  "noTrustedDevices": "暂无受信任的设备"
+  "noTrustedDevices": "暂无受信任的设备",
+
+  "organizeBySender": "按发送设备分类保存",
+  "organizeBySenderSubtitle": "在下载目录下为每台设备创建子文件夹",
+  "receiveSizeLimit": "单次接收大小上限",
+  "receiveSizeUnlimited": "不限制",
+  "receiveSizeMb": "{size}",
+  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } }
 }

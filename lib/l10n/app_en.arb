@@ -145,5 +145,12 @@
   "trustDevice": "Trust this device",
   "trustDeviceHint": "Automatically accept future files from this device",
   "trustedDevices": "Trusted devices",
-  "noTrustedDevices": "No trusted devices yet"
+  "noTrustedDevices": "No trusted devices yet",
+
+  "organizeBySender": "Group files by sender",
+  "organizeBySenderSubtitle": "Save incoming files into a subfolder named after the sending device",
+  "receiveSizeLimit": "Max receive size per transfer",
+  "receiveSizeUnlimited": "Unlimited",
+  "receiveSizeMb": "{size}",
+  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } }
 }

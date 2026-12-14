@@ -92,6 +92,8 @@ class AppState extends ChangeNotifier {
   String scanMode = 'medium';
   int tcpPort = 53319;
   int discoveryPort = 53318;
+  bool organizeBySender = false;
+  int maxReceiveBytes = 0;
 
   String _dataDir = '';
   String _localeCode = 'system';
@@ -195,6 +197,8 @@ class AppState extends ChangeNotifier {
         prefs.getString('scanMode'),
         platform: _platformId(),
       );
+      organizeBySender = prefs.getBool('organizeBySender') ?? false;
+      maxReceiveBytes = prefs.getInt('maxReceiveBytes') ?? 0;
       _localeCode = prefs.getString('locale') ?? 'system';
       _loadTrustedDevices(prefs.getString('trustedDevices'));
       final savedRoom = prefs.getString('room')?.trim();
@@ -249,6 +253,8 @@ class AppState extends ChangeNotifier {
     room: room,
     scanMode: scanMode,
     trustedDevices: trustedDevices.keys.toList(),
+    organizeBySender: organizeBySender,
+    maxReceiveBytes: maxReceiveBytes,
   );
 
   void _loadTrustedDevices(String? raw) {
@@ -899,6 +905,8 @@ class AppState extends ChangeNotifier {
     int? connections,
     String? room,
     String? scanMode,
+    bool? organizeBySender,
+    int? maxReceiveBytes,
   }) async {
     if (name != null && name.trim().isNotEmpty) deviceName = name.trim();
     if (dir != null && dir.trim().isNotEmpty) downloadDir = dir.trim();
@@ -917,6 +925,10 @@ class AppState extends ChangeNotifier {
     }
     if (accept != null) autoAccept = accept;
     if (connections != null) maxConnections = connections;
+    if (organizeBySender != null) this.organizeBySender = organizeBySender;
+    if (maxReceiveBytes != null) {
+      this.maxReceiveBytes = maxReceiveBytes < 0 ? 0 : maxReceiveBytes;
+    }
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('deviceName', deviceName);
@@ -925,6 +937,8 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('autoAccept', autoAccept);
     await prefs.setInt('maxConnections', maxConnections);
     await prefs.setString('scanMode', this.scanMode);
+    await prefs.setBool('organizeBySender', this.organizeBySender);
+    await prefs.setInt('maxReceiveBytes', this.maxReceiveBytes);
 
     _core?.setConfig(_buildConfig());
     notifyListeners();

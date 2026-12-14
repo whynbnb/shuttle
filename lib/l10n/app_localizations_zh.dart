@@ -336,4 +336,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noTrustedDevices => '暂无受信任的设备';
+
+  @override
+  String get organizeBySender => '按发送设备分类保存';
+
+  @override
+  String get organizeBySenderSubtitle => '在下载目录下为每台设备创建子文件夹';
+
+  @override
+  String get receiveSizeLimit => '单次接收大小上限';
+
+  @override
+  String get receiveSizeUnlimited => '不限制';
+
+  @override
+  String receiveSizeMb(String size) {
+    return '$size';
+  }
 }

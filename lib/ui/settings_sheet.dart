@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 
@@ -43,6 +44,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     widget.state.scanMode,
     platform: widget.state.platform,
   );
+  late bool _organizeBySender = widget.state.organizeBySender;
+  late int _maxReceiveBytes = widget.state.maxReceiveBytes;
 
   @override
   void dispose() {
@@ -219,7 +222,44 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               title: Text(l10n.autoAccept),
               subtitle: Text(l10n.autoAcceptSubtitle),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _organizeBySender,
+              onChanged: (v) => setState(() => _organizeBySender = v),
+              title: Text(l10n.organizeBySender),
+              subtitle: Text(l10n.organizeBySenderSubtitle),
+            ),
             const SizedBox(height: 8),
+            DropdownButtonFormField<int>(
+              initialValue:
+                  const [
+                    0,
+                    100 * 1024 * 1024,
+                    1024 * 1024 * 1024,
+                    10 * 1024 * 1024 * 1024,
+                  ].contains(_maxReceiveBytes)
+                  ? _maxReceiveBytes
+                  : 0,
+              decoration: InputDecoration(
+                labelText: l10n.receiveSizeLimit,
+                prefixIcon: const Icon(Icons.sd_storage_outlined),
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 0,
+                  child: Text(l10n.receiveSizeUnlimited),
+                ),
+                for (final mb in [100, 1024, 10240])
+                  DropdownMenuItem(
+                    value: mb * 1024 * 1024,
+                    child: Text(
+                      l10n.receiveSizeMb(formatBytes(mb * 1024 * 1024)),
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _maxReceiveBytes = v ?? 0),
+            ),
+            const SizedBox(height: 12),
             Text(l10n.trustedDevices, style: theme.textTheme.titleSmall),
             const SizedBox(height: 4),
             if (widget.state.trustedDevices.isEmpty)
@@ -293,6 +333,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     accept: _autoAccept,
                     connections: _connections.round(),
                     scanMode: _scanMode,
+                    organizeBySender: _organizeBySender,
+                    maxReceiveBytes: _maxReceiveBytes,
                   );
                   if (context.mounted) Navigator.pop(context);
                 },

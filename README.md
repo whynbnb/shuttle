@@ -68,6 +68,10 @@ The goal is to fix the two things that hurt LocalSend in practice:
   session id; an interrupted transfer continues where it left off.
 * **Dedup:** files already present (matching a quick size+head+tail fingerprint)
   are skipped entirely.
+* **Receive rules:** optional “group files by sender” saves incoming files
+  under a sanitized per-device subfolder; an optional per-transfer maximum
+  receive size rejects oversized manifests with an explicit error before any
+  file is created.
 * **Trusted devices:** when auto-accept is disabled, accepting an incoming
   request can mark that device as trusted (persisted in SharedPreferences and
   passed to the Rust core), so later transfers from it skip the prompt.

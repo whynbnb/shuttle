@@ -664,6 +664,8 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
             cfg.room = room;
             cfg.scan_mode = scan_mode;
             cfg.trusted_devices = trusted_devices;
+            cfg.organize_by_sender = new_cfg.organize_by_sender;
+            cfg.max_receive_bytes = new_cfg.max_receive_bytes;
             // tcp_port / discovery_port stay bound to the sockets opened at
             // startup, so changing them here would desynchronize listeners.
         }

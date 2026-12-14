@@ -191,6 +191,18 @@ void main() {
     );
     final json = cfg.toJson();
     expect(json['trusted_devices'], ['peer-1', 'peer-2']);
+    expect(json['organize_by_sender'], false);
+    expect(json['max_receive_bytes'], 0);
+    final cfg2 = CoreConfig(
+      deviceName: 'Laptop',
+      downloadDir: '/tmp',
+      dataDir: '/tmp/data',
+      platform: 'macos',
+      organizeBySender: true,
+      maxReceiveBytes: 100 * 1024 * 1024,
+    );
+    expect(cfg2.toJson()['organize_by_sender'], true);
+    expect(cfg2.toJson()['max_receive_bytes'], 100 * 1024 * 1024);
   });
 
   test('PeerInfo parses core JSON', () {

@@ -114,6 +114,12 @@ pub struct Config {
     /// `auto_accept` is false.
     #[serde(default)]
     pub trusted_devices: Vec<String>,
+    /// Save incoming files under a subfolder named after the sending device.
+    #[serde(default)]
+    pub organize_by_sender: bool,
+    /// Maximum accepted total size of one incoming transfer (0 = unlimited).
+    #[serde(default)]
+    pub max_receive_bytes: u64,
 }
 
 impl Default for Config {
@@ -140,6 +146,8 @@ impl Default for Config {
             room: crate::protocol::default_room(),
             scan_mode,
             trusted_devices: Vec::new(),
+            organize_by_sender: false,
+            max_receive_bytes: 0,
         }
     }
 }

@@ -345,4 +345,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noTrustedDevices => 'No trusted devices yet';
+
+  @override
+  String get organizeBySender => 'Group files by sender';
+
+  @override
+  String get organizeBySenderSubtitle =>
+      'Save incoming files into a subfolder named after the sending device';
+
+  @override
+  String get receiveSizeLimit => 'Max receive size per transfer';
+
+  @override
+  String get receiveSizeUnlimited => 'Unlimited';
+
+  @override
+  String receiveSizeMb(String size) {
+    return '$size';
+  }
 }
