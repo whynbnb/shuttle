@@ -5,23 +5,45 @@ import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 
-Future<void> pickAndSend(BuildContext context, AppState state, PeerInfo peer) async {
-  final files = await FilePicker.pickFiles();
+Future<void> pickAndSend(
+  BuildContext context,
+  AppState state,
+  PeerInfo peer,
+) async {
+  final List<PlatformFile> files;
+  try {
+    files = await FilePicker.pickFiles();
+  } catch (_) {
+    return;
+  }
   final paths = files.map((f) => f.path).whereType<String>().toList();
   if (paths.isEmpty) return;
   state.sendFiles(peer.id, paths);
   if (!context.mounted) return;
-  _toast(context, AppLocalizations.of(context).sendingItems(paths.length, peer.name));
+  _toast(
+    context,
+    AppLocalizations.of(context).sendingItems(paths.length, peer.name),
+  );
 }
 
-Future<void> pickFolderAndSend(BuildContext context, AppState state, PeerInfo peer) async {
-  final dir = await FilePicker.getDirectoryPath();
+Future<void> pickFolderAndSend(
+  BuildContext context,
+  AppState state,
+  PeerInfo peer,
+) async {
+  final String? dir;
+  try {
+    dir = await FilePicker.getDirectoryPath();
+  } catch (_) {
+    return;
+  }
   if (dir == null || dir.isEmpty) return;
   state.sendFiles(peer.id, [dir]);
   if (!context.mounted) return;
   _toast(
     context,
-    AppLocalizations.of(context).sendingFolder(dir.split(RegExp(r'[/\\]')).last, peer.name),
+    AppLocalizations.of(context)
+        .sendingFolder(dir.split(RegExp(r'[/\\]')).last, peer.name),
   );
 }
 

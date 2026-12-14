@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +17,8 @@ Future<void> showComposeTextDialog(
 }) {
   return showDialog<void>(
     context: context,
-    builder: (_) => _ComposeTextDialog(state: state, peer: peer, initialText: initialText),
+    builder: (_) =>
+        _ComposeTextDialog(state: state, peer: peer, initialText: initialText),
   );
 }
 
@@ -52,12 +55,18 @@ class _ComposeTextDialogState extends State<_ComposeTextDialog> {
   }
 
   Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      data = null;
+    }
     if (!mounted) return;
     final text = data?.text;
     if (text == null || text.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).clipboardEmpty)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).clipboardEmpty)),
+      );
       return;
     }
     setState(() {
@@ -71,6 +80,12 @@ class _ComposeTextDialogState extends State<_ComposeTextDialog> {
     if (text.trim().isEmpty) return;
     final l10n = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    if (utf8.encode(text).length > kMaxTextBytes) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l10n.textTooLarge)));
+      return;
+    }
     Navigator.of(context).pop();
     widget.state.sendText(widget.peer.id, text);
     messenger
@@ -105,10 +120,7 @@ class _ComposeTextDialogState extends State<_ComposeTextDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.cancel),
         ),
-        FilledButton(
-          onPressed: _send,
-          child: Text(l10n.send),
-        ),
+        FilledButton(onPressed: _send, child: Text(l10n.send)),
       ],
     );
   }

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -92,7 +93,13 @@ fn subnet_broadcast(ip: Ipv4Addr, mask: Ipv4Addr) -> Option<Ipv4Addr> {
     if m == 0 {
         return None;
     }
-    Some(Ipv4Addr::from((ip_u & m) | !m))
+    let b = Ipv4Addr::from((ip_u & m) | !m);
+    // A /32 has no broadcast address distinct from the host itself.
+    if b == ip {
+        None
+    } else {
+        Some(b)
+    }
 }
 
 pub fn if_nametoindex(name: &str) -> u32 {
@@ -196,28 +203,61 @@ fn mtime_secs(md: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+fn unique_top_name(base: &str, used: &mut HashSet<String>) -> String {
+    let mut candidate = base.to_string();
+    let mut n = 2u32;
+    loop {
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        candidate = format!("{base} ({n})");
+        n += 1;
+    }
+}
+
+fn unique_file_name(base: &str, used: &mut HashSet<String>) -> String {
+    let (stem, ext) = match base.rfind('.') {
+        Some(i) if i > 0 => (&base[..i], &base[i..]),
+        _ => (base, ""),
+    };
+    let mut candidate = base.to_string();
+    let mut n = 2u32;
+    loop {
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        candidate = format!("{stem} ({n}){ext}");
+        n += 1;
+    }
+}
+
 pub fn collect_inputs(paths: &[String]) -> io::Result<(Vec<InputFile>, String)> {
     let mut files = Vec::new();
     let mut roots: Vec<String> = Vec::new();
+    // Two selected inputs with the same base name (e.g. two folders called
+    // "photos" from different parents, or same-named loose files) must not
+    // collide and overwrite each other at the receiver.
+    let mut used_top: HashSet<String> = HashSet::new();
     for p in paths {
         let path = PathBuf::from(p);
-        let md = std::fs::symlink_metadata(&path)?;
+        let md = std::fs::metadata(&path)?;
         if md.is_dir() {
-            let root = path
+            let base = path
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "folder".into());
+            let root = unique_top_name(&base, &mut used_top);
             roots.push(root.clone());
             walk_dir(&path, &root, &mut files)?;
         } else {
-            let root = "files".to_string();
-            roots.push(root.clone());
-            let name = path
+            let base = path
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "file".into());
+            let name = unique_file_name(&base, &mut used_top);
+            roots.push("files".to_string());
             files.push(InputFile {
-                path: path.clone(),
+                path,
                 name: name.clone(),
                 rel: name,
                 size: md.len(),
@@ -225,7 +265,7 @@ pub fn collect_inputs(paths: &[String]) -> io::Result<(Vec<InputFile>, String)> 
             });
         }
     }
-    let root_name = if roots.iter().all(|r| *r == roots[0]) && roots[0] == "files" {
+    let root_name = if roots.is_empty() || (roots.iter().all(|r| r == &roots[0]) && roots[0] == "files") {
         "files".to_string()
     } else if roots.len() == 1 {
         roots[0].clone()
@@ -296,4 +336,52 @@ pub fn safe_join(base: &Path, rel: &str) -> PathBuf {
         out.push("unnamed");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_inputs_keeps_duplicate_basenames_distinct() {
+        let root = std::env::temp_dir().join(format!("shuttle_net_test_{}", crate::state::new_id()));
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        let pics_a = dir_a.join("pics");
+        let pics_b = dir_b.join("pics");
+        for d in [&pics_a, &pics_b] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let f1 = dir_a.join("dup.txt");
+        let f2 = dir_b.join("dup.txt");
+        std::fs::write(&f1, "one").unwrap();
+        std::fs::write(&f2, "two").unwrap();
+        std::fs::write(pics_a.join("x.txt"), "a").unwrap();
+        std::fs::write(pics_b.join("x.txt"), "b").unwrap();
+
+        let paths = vec![
+            f1.to_string_lossy().to_string(),
+            f2.to_string_lossy().to_string(),
+            pics_a.to_string_lossy().to_string(),
+            pics_b.to_string_lossy().to_string(),
+        ];
+        let (files, _) = collect_inputs(&paths).unwrap();
+        assert_eq!(files.len(), 4);
+        let rels: HashSet<String> = files.iter().map(|f| f.rel.clone()).collect();
+        assert_eq!(rels.len(), 4, "relative paths must be unique: {rels:?}");
+        assert!(rels.contains("dup.txt"));
+        assert!(rels.contains("dup (2).txt"));
+        assert!(rels.contains("pics/x.txt"));
+        assert!(rels.contains("pics (2)/x.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn safe_join_blocks_traversal_and_sanitizes_parts() {
+        let base = Path::new("/base");
+        assert_eq!(safe_join(base, "../../etc/passwd"), Path::new("/base/etc/passwd"));
+        assert_eq!(safe_join(base, "a/../b"), Path::new("/base/a/b"));
+        assert_eq!(safe_join(base, ""), Path::new("/base/unnamed"));
+        assert_eq!(safe_join(base, "dir/con:txt"), Path::new("/base/dir/con_txt"));
+    }
 }

@@ -1,12 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use socket2::{Domain, Protocol, Socket, Type};
 
@@ -18,11 +19,16 @@ use crate::state::{
 };
 use crate::wire::{read_frame, write_json};
 
+type BufReadHalf = tokio::io::BufReader<OwnedReadHalf>;
+type BufWriteHalf = tokio::io::BufWriter<OwnedWriteHalf>;
+
 pub fn bind_tcp(port: u16) -> std::io::Result<TcpListener> {
     // Dual-stack listener where possible, IPv4 fallback.
     let v6 = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP)).and_then(|s| {
         s.set_reuse_address(true)?;
-        let _ = s.set_only_v6(false);
+        // If dual-stack cannot be enabled, an IPv6-only listener would silently
+        // reject IPv4 peers, so fail this attempt and fall back to IPv4.
+        s.set_only_v6(false)?;
         s.bind(&SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port)).into())?;
         s.listen(1024)?;
         s.set_nonblocking(true)?;
@@ -43,18 +49,31 @@ pub async fn run_server(state: Arc<AppState>) -> anyhow::Result<()> {
     let port = state.config.read().await.tcp_port;
     let listener = bind_tcp(port)?;
     state::log(&state, "info", format!("transfer server listening on :{}", port));
+    // Connections live in a JoinSet so shutting down the server task also
+    // aborts every in-flight connection handler.
+    let mut conns: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     loop {
-        match listener.accept().await {
-            Ok((stream, addr)) => {
-                let state = state.clone();
-                tokio::spawn(async move {
-                    let _ = stream.set_nodelay(true);
-                    if let Err(e) = handle_conn(state.clone(), stream, addr).await {
-                        state::log(&state, "error", format!("connection {addr} failed: {e:#}"));
+        while conns.try_join_next().is_some() {}
+        tokio::select! {
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, addr)) => {
+                        let state = state.clone();
+                        conns.spawn(async move {
+                            let _ = stream.set_nodelay(true);
+                            let keepalive = socket2::TcpKeepalive::new()
+                                .with_time(Duration::from_secs(30))
+                                .with_interval(Duration::from_secs(10));
+                            let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive);
+                            if let Err(e) = handle_conn(state.clone(), stream, addr).await {
+                                state::log(&state, "error", format!("connection {addr} failed: {e:#}"));
+                            }
+                        });
                     }
-                });
+                    Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                }
             }
-            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            _ = conns.join_next(), if !conns.is_empty() => {}
         }
     }
 }
@@ -63,7 +82,9 @@ async fn handle_conn(state: Arc<AppState>, stream: TcpStream, addr: SocketAddr) 
     let (r, w) = stream.into_split();
     let mut r = tokio::io::BufReader::new(r);
     let w = tokio::io::BufWriter::new(w);
-    let (kind, payload) = read_frame(&mut r).await?;
+    let (kind, payload) = tokio::time::timeout(Duration::from_secs(15), read_frame(&mut r))
+        .await
+        .map_err(|_| anyhow::anyhow!("handshake timeout"))??;
     match kind {
         K_HELLO => handle_control(state, r, w, payload, addr).await,
         K_DATA_HELLO => handle_data(state, r, w, payload, addr).await,
@@ -89,44 +110,90 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
 
 async fn handle_control(
     state: Arc<AppState>,
-    mut r: tokio::io::BufReader<tokio::net::tcp::OwnedReadHalf>,
-    mut w: tokio::io::BufWriter<tokio::net::tcp::OwnedWriteHalf>,
+    mut r: BufReadHalf,
+    mut w: BufWriteHalf,
     payload: Vec<u8>,
     addr: SocketAddr,
 ) -> anyhow::Result<()> {
-    let hello: Endpoint = serde_json::from_slice(&payload)?;
+    let hello: Endpoint = match serde_json::from_slice(&payload) {
+        Ok(h) => h,
+        Err(_) => {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "bad_hello".into(),
+                    message: "invalid hello".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+    };
+    if hello.device_id.trim().is_empty() || hello.device_id == state.device_id {
+        let _ = write_json(
+            &mut w,
+            K_ERROR,
+            &ErrorMsg {
+                code: "bad_hello".into(),
+                message: "invalid device id".into(),
+            },
+        )
+        .await;
+        return Ok(());
+    }
+    let peer_ip = addr.ip().to_canonical().to_string();
 
     // Incoming TCP proves the sender is reachable -> register/liveness it.
-    let (changed, _) = state::upsert_peer(&state, hello.clone(), addr.ip().to_string(), false).await;
-    if changed {
+    if state::upsert_peer(&state, hello.clone(), peer_ip.clone()).await {
         emit_peers(&state).await;
     }
 
     write_json(&mut w, K_HELLO_ACK, &our_endpoint(&state).await).await?;
 
-    let (kind, payload) = read_frame(&mut r).await?;
+    let (kind, payload) = tokio::time::timeout(Duration::from_secs(20), read_frame(&mut r))
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out waiting for request"))??;
 
     // Text/clipboard messages share the HELLO handshake but skip the file flow.
     if kind == K_TEXT {
         let msg: TextMessage = match serde_json::from_slice(&payload) {
             Ok(m) => m,
             Err(_) => {
-                write_json(
+                let _ = write_json(
                     &mut w,
                     K_DONE,
-                    &Done { ok: false, err: "bad text message".into() },
+                    &Done {
+                        ok: false,
+                        err: "bad text message".into(),
+                    },
                 )
-                .await?;
+                .await;
                 return Ok(());
             }
         };
-        if msg.text.len() > MAX_TEXT_BYTES {
-            write_json(
+        if msg.text.is_empty() {
+            let _ = write_json(
                 &mut w,
                 K_DONE,
-                &Done { ok: false, err: "text too large".into() },
+                &Done {
+                    ok: false,
+                    err: "empty text".into(),
+                },
             )
-            .await?;
+            .await;
+            return Ok(());
+        }
+        if msg.text.len() > MAX_TEXT_BYTES {
+            let _ = write_json(
+                &mut w,
+                K_DONE,
+                &Done {
+                    ok: false,
+                    err: "text too large".into(),
+                },
+            )
+            .await;
             return Ok(());
         }
         state::emit(
@@ -144,28 +211,85 @@ async fn handle_control(
                 },
             },
         );
-        write_json(
+        let _ = write_json(
             &mut w,
             K_DONE,
-            &Done { ok: true, err: String::new() },
+            &Done {
+                ok: true,
+                err: String::new(),
+            },
         )
-        .await?;
+        .await;
         return Ok(());
     }
 
     if kind != K_MANIFEST {
+        let _ = write_json(
+            &mut w,
+            K_ERROR,
+            &ErrorMsg {
+                code: "unexpected_frame".into(),
+                message: "expected manifest or text".into(),
+            },
+        )
+        .await;
         return Ok(());
     }
-    let manifest: Manifest = serde_json::from_slice(&payload)?;
+    let manifest: Manifest = match serde_json::from_slice(&payload) {
+        Ok(m) => m,
+        Err(_) => {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "bad_manifest".into(),
+                    message: "invalid manifest".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+    };
+    if let Err(msg) = validate_manifest(&manifest) {
+        let _ = write_json(
+            &mut w,
+            K_ERROR,
+            &ErrorMsg {
+                code: "bad_manifest".into(),
+                message: msg,
+            },
+        )
+        .await;
+        return Ok(());
+    }
+    if state
+        .active_recv
+        .read()
+        .await
+        .contains_key(&manifest.transfer_id)
+        || state.pending.lock().await.contains_key(&manifest.transfer_id)
+    {
+        let _ = write_json(
+            &mut w,
+            K_ERROR,
+            &ErrorMsg {
+                code: "duplicate_transfer".into(),
+                message: "transfer already active".into(),
+            },
+        )
+        .await;
+        return Ok(());
+    }
 
-    // Account for duplicates / resume.
-    let session = build_session(&state, &manifest, &hello).await?;
+    let cfg = state.config.read().await.clone();
+    let dest_root = PathBuf::from(&cfg.download_dir);
 
-    // Approval
-    if !state.config.read().await.auto_accept {
-        let approved = ask_user(&state, &session, &hello, addr).await;
+    // Approval happens *before* touching the filesystem: declining must not
+    // create directories or sparse files on disk.
+    if !cfg.auto_accept {
+        let approved = ask_user(&state, &manifest, &hello, &peer_ip, &dest_root, &mut r).await;
         if !approved {
-            write_json(
+            let _ = write_json(
                 &mut w,
                 K_ERROR,
                 &ErrorMsg {
@@ -173,10 +297,26 @@ async fn handle_control(
                     message: "receiver declined".into(),
                 },
             )
-            .await?;
+            .await;
             return Ok(());
         }
     }
+
+    let session = match build_session(&state, &manifest, &dest_root).await {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "io_error".into(),
+                    message: e.to_string(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+    };
 
     let need = compute_need(&session);
     let transfer_id = manifest.transfer_id.clone();
@@ -191,24 +331,42 @@ async fn handle_control(
     let total_initial: u64 = initial.iter().sum();
     progress.done.store(total_initial, Ordering::Relaxed);
 
+    let recv_cancel = Arc::new(AtomicBool::new(false));
     let active = Arc::new(state::ActiveRecv {
         session: tokio::sync::Mutex::new(session),
         conns: AtomicUsize::new(0),
+        cancel: recv_cancel.clone(),
     });
     {
-        state.active_recv.write().await.insert(transfer_id.clone(), active.clone());
-        state.progress.write().await.insert(transfer_id.clone(), progress.clone());
+        if state.active_recv.read().await.contains_key(&transfer_id) {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "duplicate_transfer".into(),
+                    message: "transfer already active".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+        state
+            .active_recv
+            .write()
+            .await
+            .insert(transfer_id.clone(), active.clone());
+        state
+            .progress
+            .write()
+            .await
+            .insert(transfer_id.clone(), progress.clone());
+        state
+            .recv_cancel
+            .write()
+            .await
+            .insert(transfer_id.clone(), recv_cancel.clone());
     }
 
-    let peer_info = PeerInfo {
-        id: hello.device_id.clone(),
-        name: hello.device_name.clone(),
-        platform: hello.platform.clone(),
-        tcp_port: hello.tcp_port,
-        addresses: vec![addr.ip().to_string()],
-        last_seen: now_ms(),
-        online: true,
-    };
     let tfiles: Vec<TransferFile> = {
         let s = active.session.lock().await;
         s.files
@@ -219,7 +377,7 @@ async fn handle_control(
                 size: f.meta.size,
                 done: f.done_bytes,
                 path: f.path.to_string_lossy().to_string(),
-                status: if f.meta.size > 0 && f.done_bytes >= f.meta.size {
+                status: if f.meta.size == 0 || f.done_bytes >= f.meta.size {
                     "done".into()
                 } else {
                     "pending".into()
@@ -242,7 +400,11 @@ async fn handle_control(
         finished_at: 0,
     };
     {
-        state.transfers.write().await.insert(transfer_id.clone(), info.clone());
+        state
+            .transfers
+            .write()
+            .await
+            .insert(transfer_id.clone(), info.clone());
     }
     emit_transfer(&state, info).await;
     state::log(
@@ -257,92 +419,177 @@ async fn handle_control(
         ),
     );
 
-    write_json(&mut w, K_NEED, &need).await?;
+    let need_sent = tokio::time::timeout(Duration::from_secs(15), write_json(&mut w, K_NEED, &need))
+        .await;
+    if !matches!(need_sent, Ok(Ok(()))) {
+        finish(
+            &state,
+            &transfer_id,
+            false,
+            Some("failed to send chunk request".into()),
+        )
+        .await;
+        return Ok(());
+    }
     state::update_transfer(&state, &transfer_id, |t| t.status = "active".into()).await;
-    drop(peer_info);
 
-    // Wait for completion / cancellation.
+    // Wait for completion / cancellation. Polls the local cancel flag while
+    // waiting so cancelling an incoming transfer works promptly.
     loop {
-        match read_frame(&mut r).await {
-            Ok((K_COMPLETE, _)) => {
-                // Wait for data workers to finish flushing.
-                for _ in 0..100 {
-                    if active.conns.load(Ordering::Relaxed) == 0 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                if let Some(flag) = state.cancel.read().await.get(&transfer_id) {
-                    if flag.load(Ordering::Relaxed) {
-                        finish(&state, &transfer_id, false, Some("cancelled".into())).await;
-                        write_json(
-                            &mut w,
-                            K_DONE,
-                            &Done {
-                                ok: false,
-                                err: "cancelled".into(),
-                            },
-                        )
-                        .await?;
-                        return Ok(());
-                    }
-                }
-                let result = finalize(&state, &transfer_id).await;
-                match result {
-                    Ok(()) => {
-                        finish(&state, &transfer_id, true, None).await;
-                        write_json(&mut w, K_DONE, &Done { ok: true, err: String::new() }).await?;
-                    }
-                    Err(e) => {
-                        finish(&state, &transfer_id, false, Some(e.to_string())).await;
-                        write_json(
-                            &mut w,
-                            K_DONE,
-                            &Done {
-                                ok: false,
-                                err: e.to_string(),
-                            },
-                        )
-                        .await?;
-                    }
-                }
-                return Ok(());
-            }
-            Ok((K_CANCEL, _)) => {
+        match read_frame_or_cancel(&mut r, &recv_cancel).await {
+            None => {
+                // Tell the sender before we let the data loops tear their
+                // connections down, so it sees "cancelled" rather than a
+                // generic connection error.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    write_json(&mut w, K_CANCEL, &serde_json::json!({})),
+                )
+                .await;
                 finish(&state, &transfer_id, false, Some("cancelled".into())).await;
                 return Ok(());
             }
-            Ok(_) => continue,
-            Err(_) => {
-                // Sender vanished. If not already finished, mark interrupted.
-                let status = state.transfers.read().await.get(&transfer_id).map(|t| t.status.clone());
-                if matches!(status.as_deref(), Some("pending") | Some("active")) {
-                    finish(&state, &transfer_id, false, Some("connection lost".into())).await;
+            Some(Err(e)) => {
+                finish(
+                    &state,
+                    &transfer_id,
+                    false,
+                    Some(format!("connection lost: {e}")),
+                )
+                .await;
+                return Ok(());
+            }
+            Some(Ok((K_COMPLETE, _))) => {
+                // Wait for data workers to finish flushing and syncing.
+                let drained = wait_for_conns(&active, &recv_cancel).await;
+                if recv_cancel.load(Ordering::Relaxed) {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        write_json(&mut w, K_CANCEL, &serde_json::json!({})),
+                    )
+                    .await;
+                    finish(&state, &transfer_id, false, Some("cancelled".into())).await;
+                    return Ok(());
+                }
+                if !drained || active.conns.load(Ordering::Relaxed) != 0 {
+                    let err = "timed out waiting for data connections".to_string();
+                    finish(&state, &transfer_id, false, Some(err.clone())).await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        write_json(
+                            &mut w,
+                            K_DONE,
+                            &Done {
+                                ok: false,
+                                err,
+                            },
+                        ),
+                    )
+                    .await;
+                    return Ok(());
+                }
+                match finalize(&state, &transfer_id).await {
+                    Ok(()) => {
+                        finish(&state, &transfer_id, true, None).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(5),
+                            write_json(
+                                &mut w,
+                                K_DONE,
+                                &Done {
+                                    ok: true,
+                                    err: String::new(),
+                                },
+                            ),
+                        )
+                        .await;
+                    }
+                    Err(e) => {
+                        let err = e.to_string();
+                        finish(&state, &transfer_id, false, Some(err.clone())).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(5),
+                            write_json(
+                                &mut w,
+                                K_DONE,
+                                &Done { ok: false, err },
+                            ),
+                        )
+                        .await;
+                    }
                 }
                 return Ok(());
+            }
+            Some(Ok((K_CANCEL, _))) => {
+                finish(&state, &transfer_id, false, Some("cancelled".into())).await;
+                return Ok(());
+            }
+            Some(Ok(_)) => continue,
+        }
+    }
+}
+
+/// Read one frame while remaining responsive to a cancellation flag. If the
+/// flag is raised the partial read future is dropped because the caller is
+/// closing the connection anyway.
+async fn read_frame_or_cancel(
+    r: &mut BufReadHalf,
+    cancel: &Arc<AtomicBool>,
+) -> Option<std::io::Result<(u8, Vec<u8>)>> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let fut = read_frame(r);
+    tokio::pin!(fut);
+    let mut ticker = tokio::time::interval(Duration::from_millis(150));
+    ticker.tick().await;
+    loop {
+        tokio::select! {
+            res = &mut fut => return Some(res),
+            _ = ticker.tick() => {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
             }
         }
     }
 }
 
+async fn wait_for_conns(active: &state::ActiveRecv, cancel: &AtomicBool) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while active.conns.load(Ordering::Relaxed) != 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    true
+}
+
 async fn ask_user(
     state: &Arc<AppState>,
-    session: &RecvSession,
+    manifest: &Manifest,
     hello: &Endpoint,
-    addr: SocketAddr,
+    peer_ip: &str,
+    dest_root: &Path,
+    r: &mut BufReadHalf,
 ) -> bool {
+    let transfer_id = manifest.transfer_id.clone();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let transfer_id = session.manifest.transfer_id.clone();
     state.pending.lock().await.insert(transfer_id.clone(), tx);
-    let files: Vec<TransferFile> = session
+
+    let files: Vec<TransferFile> = manifest
         .files
         .iter()
-        .map(|f| TransferFile {
-            id: f.meta.id,
-            name: f.meta.name.clone(),
-            size: f.meta.size,
+        .map(|m| TransferFile {
+            id: m.id,
+            name: m.name.clone(),
+            size: m.size,
             done: 0,
-            path: f.path.to_string_lossy().to_string(),
+            path: net::safe_join(dest_root, &m.rel).to_string_lossy().to_string(),
             status: "pending".into(),
         })
         .collect();
@@ -356,7 +603,7 @@ async fn ask_user(
                 name: hello.device_name.clone(),
                 platform: hello.platform.clone(),
                 tcp_port: hello.tcp_port,
-                addresses: vec![addr.ip().to_string()],
+                addresses: vec![peer_ip.to_string()],
                 last_seen: now_ms(),
                 online: true,
             },
@@ -364,10 +611,24 @@ async fn ask_user(
             total_bytes: total,
         },
     );
-    match tokio::time::timeout(Duration::from_secs(120), rx).await {
-        Ok(Ok(v)) => v,
-        _ => false,
-    }
+
+    // Also watch the control socket so a sender that cancels/disconnects while
+    // the prompt is open resolves immediately instead of waiting for timeout.
+    let rx_pinned = rx;
+    tokio::pin!(rx_pinned);
+    let approved = tokio::select! {
+        res = &mut rx_pinned => matches!(res, Ok(true)),
+        _ = read_frame(r) => false,
+        _ = tokio::time::sleep(Duration::from_secs(120)) => false,
+    };
+    state.pending.lock().await.remove(&transfer_id);
+    state::emit(
+        state,
+        Event::IncomingClosed {
+            transfer_id,
+        },
+    );
+    approved
 }
 
 // ---------------------------------------------------------------------------
@@ -376,19 +637,22 @@ async fn ask_user(
 
 async fn handle_data(
     state: Arc<AppState>,
-    mut r: tokio::io::BufReader<tokio::net::tcp::OwnedReadHalf>,
-    mut w: tokio::io::BufWriter<tokio::net::tcp::OwnedWriteHalf>,
+    mut r: BufReadHalf,
+    mut w: BufWriteHalf,
     payload: Vec<u8>,
     _addr: SocketAddr,
 ) -> anyhow::Result<()> {
     let dh: DataHello = serde_json::from_slice(&payload)?;
     let Some(active) = state.active_recv.read().await.get(&dh.transfer_id).cloned() else {
-        write_json(
+        let _ = write_json(
             &mut w,
             K_CHUNK_ACK,
-            &ChunkAck { ok: false, err: "unknown transfer".into() },
+            &ChunkAck {
+                ok: false,
+                err: "unknown transfer".into(),
+            },
         )
-        .await?;
+        .await;
         return Ok(());
     };
     active.conns.fetch_add(1, Ordering::Relaxed);
@@ -400,19 +664,33 @@ async fn handle_data(
 async fn data_loop(
     state: &Arc<AppState>,
     active: &Arc<state::ActiveRecv>,
-    r: &mut tokio::io::BufReader<tokio::net::tcp::OwnedReadHalf>,
-    w: &mut tokio::io::BufWriter<tokio::net::tcp::OwnedWriteHalf>,
+    r: &mut BufReadHalf,
+    w: &mut BufWriteHalf,
 ) -> anyhow::Result<()> {
     let mut handles: HashMap<u32, tokio::fs::File> = HashMap::new();
     let mut buf: Vec<u8> = Vec::with_capacity(CHUNK_SIZE as usize);
-    let transfer_id = active.session.lock().await.transfer_id.clone();
+    let (transfer_id, cancel) = {
+        let s = active.session.lock().await;
+        (s.transfer_id.clone(), active.cancel.clone())
+    };
     let progress = state.progress.read().await.get(&transfer_id).cloned();
+    let mut dirty = false;
+    let mut last_persist = tokio::time::Instant::now();
 
     loop {
-        let frame = read_frame(r).await;
-        let (kind, payload) = match frame {
-            Ok(x) => x,
-            Err(_) => break,
+        let (kind, payload) = match read_frame_or_cancel(r, &cancel).await {
+            None => break,
+            Some(Ok(x)) => x,
+            Some(Err(e)) => {
+                // EOF is the normal way a sender closes a finished data stream.
+                if e.kind() != std::io::ErrorKind::UnexpectedEof
+                    && e.kind() != std::io::ErrorKind::ConnectionReset
+                    && !cancel.load(Ordering::Relaxed)
+                {
+                    state::log(state, "error", format!("chunk read failed: {e}"));
+                }
+                break;
+            }
         };
         if kind == K_CANCEL {
             break;
@@ -431,96 +709,170 @@ async fn data_loop(
             state::log(state, "error", format!("chunk too large: {}", head.len));
             break;
         }
-        buf.resize(head.len as usize, 0);
-        if let Err(e) = r.read_exact(&mut buf).await {
-            state::log(state, "error", format!("chunk body read failed: {e}"));
+        if head.transfer_id != transfer_id {
+            state::log(state, "error", "chunk transfer id mismatch");
             break;
+        }
+        buf.resize(head.len as usize, 0);
+        match tokio::time::timeout(Duration::from_secs(120), r.read_exact(&mut buf)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                state::log(state, "error", format!("chunk body read failed: {e}"));
+                break;
+            }
+            Err(_) => {
+                state::log(state, "error", "chunk body read timed out");
+                break;
+            }
         }
         let got = net::hash_bytes(&buf);
         if got != head.hash {
             state::log(
                 state,
                 "error",
-                format!("chunk {}@{} hash mismatch (got {got}, want {})", head.file, head.offset, head.hash),
+                format!(
+                    "chunk {}@{} hash mismatch (got {got}, want {})",
+                    head.file, head.offset, head.hash
+                ),
             );
-            write_json(
+            let _ = write_json(
                 w,
                 K_CHUNK_ACK,
-                &ChunkAck { ok: false, err: "hash mismatch".into() },
+                &ChunkAck {
+                    ok: false,
+                    err: "hash mismatch".into(),
+                },
             )
-            .await?;
+            .await;
             continue;
         }
 
-        // Locate destination + bitmap chunk index.
-        let (path, chunk_index, size) = {
-            let mut s = active.session.lock().await;
-            let Some(f) = s.file_mut(head.file) else {
-                write_json(
+        // Validate the chunk range before touching the destination file.
+        let lookup: Result<(PathBuf, usize), String> = {
+            let s = active.session.lock().await;
+            match s.files.iter().find(|f| f.meta.id == head.file) {
+                None => Err("no such file".to_string()),
+                Some(f) => {
+                    let size = f.meta.size;
+                    if head.offset % CHUNK_SIZE != 0 || head.offset >= size {
+                        Err("bad chunk offset".to_string())
+                    } else {
+                        let expected = (size - head.offset).min(CHUNK_SIZE);
+                        if head.len != expected {
+                            Err("bad chunk length".to_string())
+                        } else {
+                            let idx = (head.offset / CHUNK_SIZE) as usize;
+                            if idx >= f.received.len() {
+                                Err("chunk index out of range".to_string())
+                            } else {
+                                Ok((f.path.clone(), idx))
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let (path, chunk_index) = match lookup {
+            Ok(v) => v,
+            Err(msg) => {
+                let _ = write_json(
                     w,
                     K_CHUNK_ACK,
-                    &ChunkAck { ok: false, err: "no such file".into() },
+                    &ChunkAck {
+                        ok: false,
+                        err: msg,
+                    },
                 )
-                .await?;
+                .await;
                 continue;
-            };
-            let idx = (head.offset / CHUNK_SIZE) as usize;
-            (f.path.clone(), idx, f.meta.size)
-        };
-
-        // Write at offset.
-        let file = match handles.entry(head.file) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                if let Some(parent) = path.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                let f = tokio::fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .read(true)
-                    .open(&path)
-                    .await?;
-                if f.metadata().await.map(|m| m.len()).unwrap_or(0) != size {
-                    f.set_len(size).await?;
-                }
-                e.insert(f)
             }
         };
 
-        let write_ok = async {
+        // Write at offset.
+        let write_ok: std::io::Result<()> = async {
+            let file = match handles.entry(head.file) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    if let Some(parent) = path.parent() {
+                        tokio::fs::create_dir_all(parent).await?;
+                    }
+                    let f = tokio::fs::OpenOptions::new()
+                        .create(true)
+                        .truncate(false)
+                        .write(true)
+                        .read(true)
+                        .open(&path)
+                        .await?;
+                    let size = {
+                        let s = active.session.lock().await;
+                        s.files
+                            .iter()
+                            .find(|f| f.meta.id == head.file)
+                            .map(|f| f.meta.size)
+                            .unwrap_or(0)
+                    };
+                    if f.metadata().await.map(|m| m.len()).unwrap_or(0) != size {
+                        f.set_len(size).await?;
+                    }
+                    e.insert(f)
+                }
+            };
             file.seek(std::io::SeekFrom::Start(head.offset)).await?;
             file.write_all(&buf).await?;
-            Ok::<(), std::io::Error>(())
+            Ok(())
         }
         .await;
 
         match write_ok {
             Ok(()) => {
-                {
+                let newly = {
                     let mut s = active.session.lock().await;
                     if let Some(f) = s.file_mut(head.file) {
                         if chunk_index < f.received.len() && !f.received[chunk_index] {
                             f.received[chunk_index] = true;
                             f.done_bytes = (f.done_bytes + head.len).min(f.meta.size);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if newly {
+                    if let Some(p) = &progress {
+                        p.done.fetch_add(head.len, Ordering::Relaxed);
+                        if let Some(a) = p.files.get(head.file as usize) {
+                            a.fetch_add(head.len, Ordering::Relaxed);
                         }
                     }
-                }
-                if let Some(p) = &progress {
-                    p.done.fetch_add(head.len, Ordering::Relaxed);
-                    if let Some(a) = p.files.get(head.file as usize) {
-                        a.fetch_add(head.len, Ordering::Relaxed);
+                    dirty = true;
+                    if last_persist.elapsed() >= Duration::from_secs(2) {
+                        persist_session(state, active).await;
+                        dirty = false;
+                        last_persist = tokio::time::Instant::now();
                     }
                 }
-                write_json(w, K_CHUNK_ACK, &ChunkAck { ok: true, err: String::new() }).await?;
-            }
-            Err(e) => {
-                write_json(
+                let _ = write_json(
                     w,
                     K_CHUNK_ACK,
-                    &ChunkAck { ok: false, err: e.to_string() },
+                    &ChunkAck {
+                        ok: true,
+                        err: String::new(),
+                    },
                 )
-                .await?;
+                .await;
+            }
+            Err(e) => {
+                let _ = write_json(
+                    w,
+                    K_CHUNK_ACK,
+                    &ChunkAck {
+                        ok: false,
+                        err: e.to_string(),
+                    },
+                )
+                .await;
             }
         }
     }
@@ -530,18 +882,100 @@ async fn data_loop(
         let _ = f.flush().await;
         let _ = f.sync_all().await;
     }
+    if dirty {
+        persist_session(state, active).await;
+    }
     Ok(())
+}
+
+/// Persist the per-chunk bitmap so an interrupted transfer can resume from the
+/// chunks already written instead of starting over.
+async fn persist_session(state: &Arc<AppState>, active: &Arc<state::ActiveRecv>) {
+    let (key, db) = {
+        let s = active.session.lock().await;
+        let key = resume_key(&s.manifest);
+        let mut db = ResumeDb::default();
+        for f in &s.files {
+            db.files.insert(f.meta.rel.clone(), f.received.clone());
+        }
+        (key, db)
+    };
+    let data_dir = state.config.read().await.data_path();
+    save_resume(&data_dir, &key, &db);
 }
 
 // ---------------------------------------------------------------------------
 // Session building + resume
 // ---------------------------------------------------------------------------
 
+fn validate_manifest(m: &Manifest) -> Result<(), String> {
+    if m.transfer_id.trim().is_empty() || m.transfer_id.len() > 128 {
+        return Err("invalid transfer id".into());
+    }
+    if m.files.is_empty() {
+        return Err("manifest has no files".into());
+    }
+    if m.files.len() > 100_000 {
+        return Err("too many files".into());
+    }
+    let mut paths: HashSet<PathBuf> = HashSet::new();
+    for (i, f) in m.files.iter().enumerate() {
+        if f.id != i as u32 {
+            return Err("file ids must be sequential".into());
+        }
+        if f.rel.trim().is_empty() {
+            return Err(format!("file {} has an empty path", i));
+        }
+        if f.name.len() > 4096 || f.rel.len() > 4096 {
+            return Err("file name too long".into());
+        }
+        let norm = net::safe_join(Path::new(""), &f.rel);
+        if !paths.insert(norm) {
+            return Err("duplicate destination path".into());
+        }
+    }
+    // Reject a manifest where one entry is a file and another needs it as a
+    // directory (e.g. "a" and "a/b").
+    for p in &paths {
+        let mut anc = p.parent();
+        while let Some(a) = anc {
+            if a.as_os_str().is_empty() {
+                break;
+            }
+            if paths.contains(a) {
+                return Err("conflicting file and directory paths".into());
+            }
+            anc = a.parent();
+        }
+    }
+    Ok(())
+}
+
+fn ensure_no_symlink_components(root: &Path, path: &Path) -> anyhow::Result<()> {
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| anyhow::anyhow!("destination path escapes download directory"))?;
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp.as_os_str());
+        match std::fs::symlink_metadata(&cur) {
+            Ok(md) => {
+                if md.file_type().is_symlink() {
+                    anyhow::bail!("refusing to write through symlink");
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
 fn resume_key(m: &Manifest) -> String {
     let mut h = crate::hash::Hasher::new();
     for f in &m.files {
         h.update(f.rel.as_bytes());
         h.update(&f.size.to_le_bytes());
+        h.update(f.quick.as_bytes());
     }
     h.finalize()
 }
@@ -581,28 +1015,41 @@ fn clear_resume(dir: &Path, key: &str) {
 async fn build_session(
     state: &Arc<AppState>,
     manifest: &Manifest,
-    _hello: &Endpoint,
+    dest_root: &Path,
 ) -> anyhow::Result<RecvSession> {
-    let cfg = state.config.read().await.clone();
-    let data_dir = cfg.data_path();
+    let data_dir = state.config.read().await.data_path();
     let key = resume_key(manifest);
     let mut db = load_resume(&data_dir, &key);
 
     // Files keep their relative path (e.g. "myFolder/sub/a.txt") under the
     // download directory, so dropping a folder preserves its structure.
-    let dest_root = PathBuf::from(&cfg.download_dir);
-    tokio::fs::create_dir_all(&dest_root).await?;
+    tokio::fs::create_dir_all(dest_root).await?;
 
     let mut files: Vec<RecvFile> = Vec::new();
     for meta in &manifest.files {
-        let path = net::safe_join(&dest_root, &meta.rel);
+        let path = net::safe_join(dest_root, &meta.rel);
+        ensure_no_symlink_components(dest_root, &path)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
         let chunks = chunk_count(meta.size);
-        let exists = path.exists();
-        let existing_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let existing_md = std::fs::metadata(&path).ok();
+        if let Some(md) = &existing_md {
+            if !md.is_file() {
+                anyhow::bail!(
+                    "destination exists and is not a file: {}",
+                    path.display()
+                );
+            }
+        }
+        let exists_file = existing_md.as_ref().map(|m| m.is_file()).unwrap_or(false);
+        let existing_len = existing_md
+            .as_ref()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .unwrap_or(0);
 
+        let had_record = db.files.contains_key(&meta.rel);
         let mut received = db
             .files
             .get(&meta.rel)
@@ -610,19 +1057,32 @@ async fn build_session(
             .cloned()
             .unwrap_or_else(|| vec![false; chunks]);
 
-        // If the destination is untouched by a resume record, dedupe by quick hash.
-        if !db.files.contains_key(&meta.rel) && exists && existing_len == meta.size {
-            if let Ok(q) = net::quick_hash(&path) {
-                if q == meta.quick {
-                    received = vec![true; chunks];
+        if !exists_file || existing_len != meta.size {
+            // Destination vanished or changed size: any old resume bitmap is
+            // stale and must not mark missing data as present.
+            received = vec![false; chunks];
+        } else if had_record {
+            // If all chunks were supposedly present, make sure the file still
+            // matches the manifest fingerprint (e.g. a crash before finalize).
+            if received.iter().all(|b| *b) {
+                let ok = net::quick_hash(&path)
+                    .map(|q| q == meta.quick)
+                    .unwrap_or(false);
+                if !ok {
+                    received = vec![false; chunks];
                 }
+            }
+        } else if let Ok(q) = net::quick_hash(&path) {
+            if q == meta.quick {
+                received = vec![true; chunks];
             }
         }
 
         // Ensure the target exists and is the right size (sparse pre-allocation).
-        if !exists || existing_len != meta.size {
+        if !exists_file || existing_len != meta.size {
             let f = tokio::fs::OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .write(true)
                 .read(true)
                 .open(&path)
@@ -636,7 +1096,7 @@ async fn build_session(
             .map(|(i, b)| {
                 if *b {
                     let off = i as u64 * CHUNK_SIZE;
-                    (meta.size - off).min(CHUNK_SIZE)
+                    (meta.size.saturating_sub(off)).min(CHUNK_SIZE)
                 } else {
                     0
                 }
@@ -703,28 +1163,176 @@ async fn finalize(state: &Arc<AppState>, transfer_id: &str) -> anyhow::Result<()
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("transfer no longer active"))?;
 
-    let missing: Vec<String> = {
+    let (key, checks): (String, Vec<(String, PathBuf, String)>) = {
         let s = active.session.lock().await;
-        s.files
+        let missing: Vec<String> = s
+            .files
             .iter()
             .filter(|f| !f.received.iter().all(|b| *b))
             .map(|f| f.meta.name.clone())
-            .collect()
+            .collect();
+        if !missing.is_empty() {
+            anyhow::bail!("incomplete files: {}", missing.join(", "));
+        }
+        (
+            resume_key(&s.manifest),
+            s.files
+                .iter()
+                .map(|f| (f.meta.name.clone(), f.path.clone(), f.meta.quick.clone()))
+                .collect(),
+        )
     };
-    if !missing.is_empty() {
-        anyhow::bail!("incomplete files: {}", missing.join(", "));
+
+    for (name, path, quick) in checks {
+        if quick.is_empty() {
+            continue;
+        }
+        match net::quick_hash(&path) {
+            Ok(q) if q == quick => {}
+            Ok(_) => anyhow::bail!("checksum mismatch: {}", name),
+            Err(e) => anyhow::bail!("failed to verify {}: {}", name, e),
+        }
     }
 
-    let key = resume_key(&active.session.lock().await.manifest);
     let data_dir = state.config.read().await.data_path();
     clear_resume(&data_dir, &key);
-
-    state.active_recv.write().await.remove(transfer_id);
-    state.progress.write().await.remove(transfer_id);
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Config;
+    use tokio::sync::RwLock;
+
+    fn test_state(data_dir: &Path, download_dir: &Path) -> Arc<AppState> {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        Arc::new(AppState {
+            device_id: "test-device".into(),
+            config: RwLock::new(Config {
+                device_name: "Test".into(),
+                download_dir: download_dir.to_string_lossy().to_string(),
+                tcp_port: 0,
+                discovery_port: 0,
+                auto_accept: true,
+                max_connections: 8,
+                data_dir: data_dir.to_string_lossy().to_string(),
+                platform: "linux".into(),
+            }),
+            peers: RwLock::new(HashMap::new()),
+            transfers: RwLock::new(HashMap::new()),
+            progress: RwLock::new(HashMap::new()),
+            active_recv: RwLock::new(HashMap::new()),
+            cancel: RwLock::new(HashMap::new()),
+            recv_cancel: RwLock::new(HashMap::new()),
+            pending: tokio::sync::Mutex::new(HashMap::new()),
+            event_tx: tx,
+        })
+    }
+
+    fn manifest_for(rel: &str, path: &Path) -> Manifest {
+        let md = std::fs::metadata(path).unwrap();
+        Manifest {
+            transfer_id: "t1".into(),
+            files: vec![FileMeta {
+                id: 0,
+                name: rel.rsplit('/').next().unwrap_or(rel).to_string(),
+                rel: rel.to_string(),
+                size: md.len(),
+                mtime: 0,
+                quick: net::quick_hash(path).unwrap(),
+            }],
+            root_name: "files".into(),
+        }
+    }
+
+    #[test]
+    fn validate_manifest_rejects_bad_shapes() {
+        let good = Manifest {
+            transfer_id: "t".into(),
+            files: vec![FileMeta {
+                id: 0,
+                name: "a".into(),
+                rel: "a.txt".into(),
+                size: 1,
+                mtime: 0,
+                quick: "q".into(),
+            }],
+            root_name: String::new(),
+        };
+        assert!(validate_manifest(&good).is_ok());
+        let mut empty = good.clone();
+        empty.files.clear();
+        assert!(validate_manifest(&empty).is_err());
+        let mut bad_id = good.clone();
+        bad_id.files[0].id = 5;
+        assert!(validate_manifest(&bad_id).is_err());
+        let mut dup = good.clone();
+        dup.files.push(FileMeta {
+            id: 1,
+            name: "a2".into(),
+            rel: "a.txt".into(),
+            size: 2,
+            mtime: 0,
+            quick: "q2".into(),
+        });
+        assert!(validate_manifest(&dup).is_err());
+    }
+
+    #[tokio::test]
+    async fn build_session_resets_stale_resume_bits() {
+        let root = std::env::temp_dir().join(format!("shuttle_srv_test_{}", state::new_id()));
+        let data_dir = root.join("data");
+        let dl = root.join("dl");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let source = root.join("source.txt");
+        std::fs::write(&source, "helloworld").unwrap();
+        let manifest = manifest_for("file.txt", &source);
+        let dest = dl.join("file.txt");
+        std::fs::write(&dest, "helloworld").unwrap();
+        let state = test_state(&data_dir, &dl);
+
+        // A stale all-true resume record pointing at a file whose content has
+        // since changed must be discarded.
+        let key = resume_key(&manifest);
+        let mut db = ResumeDb::default();
+        db.files.insert("file.txt".into(), vec![true]);
+        save_resume(&data_dir, &key, &db);
+        std::fs::write(&dest, "XXXXXXXXXX").unwrap();
+
+        let session = build_session(&state, &manifest, &dl).await.unwrap();
+        assert_eq!(session.files[0].received, vec![false]);
+
+        // Same all-true record with matching content is accepted as dedupe.
+        std::fs::write(&dest, "helloworld").unwrap();
+        db.files.insert("file.txt".into(), vec![true]);
+        save_resume(&data_dir, &key, &db);
+        let session = build_session(&state, &manifest, &dl).await.unwrap();
+        assert_eq!(session.files[0].received, vec![true]);
+        assert_eq!(session.files[0].done_bytes, 10);
+
+        // Missing destination resets resume bits as well.
+        db.files.insert("file.txt".into(), vec![true]);
+        save_resume(&data_dir, &key, &db);
+        std::fs::remove_file(&dest).unwrap();
+        let session = build_session(&state, &manifest, &dl).await.unwrap();
+        assert_eq!(session.files[0].received, vec![false]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 async fn finish(state: &Arc<AppState>, transfer_id: &str, ok: bool, err: Option<String>) {
+    if !ok {
+        if let Some(flag) = state.recv_cancel.read().await.get(transfer_id).cloned() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(active) = state.active_recv.read().await.get(transfer_id).cloned() {
+            persist_session(state, &active).await;
+        }
+    }
     state::update_transfer(state, transfer_id, |t| {
         t.status = if ok {
             "done".into()
@@ -734,10 +1342,10 @@ async fn finish(state: &Arc<AppState>, transfer_id: &str, ok: bool, err: Option<
             "error".into()
         };
         t.error = err.clone();
+        t.speed = 0;
         t.finished_at = now_ms();
         if ok {
             t.done_bytes = t.total_bytes;
-            t.speed = 0;
             for f in t.files.iter_mut() {
                 f.done = f.size;
                 f.status = "done".into();
@@ -745,4 +1353,7 @@ async fn finish(state: &Arc<AppState>, transfer_id: &str, ok: bool, err: Option<
         }
     })
     .await;
+    state.active_recv.write().await.remove(transfer_id);
+    state.progress.write().await.remove(transfer_id);
+    state.recv_cancel.write().await.remove(transfer_id);
 }

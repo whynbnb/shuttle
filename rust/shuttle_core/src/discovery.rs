@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
+use tokio::task::JoinSet;
 
 use crate::net;
 use crate::protocol::{Announce, Endpoint, VERSION};
@@ -67,7 +68,7 @@ async fn endpoint_of(state: &Arc<AppState>) -> Endpoint {
     }
 }
 
-pub async fn start(state: Arc<AppState>) -> anyhow::Result<()> {
+pub async fn start(state: Arc<AppState>, tasks: &mut JoinSet<()>) -> anyhow::Result<()> {
     let port = state.config.read().await.discovery_port;
 
     let v4 = Arc::new(net::bind_v4_udp(port)?);
@@ -91,18 +92,18 @@ pub async fn start(state: Arc<AppState>) -> anyhow::Result<()> {
     {
         let state = state.clone();
         let v4 = v4.clone();
-        tokio::spawn(async move { recv_loop_v4(state, v4).await });
+        tasks.spawn(async move { recv_loop_v4(state, v4).await });
     }
     if let Some(v6) = v6.clone() {
         let state = state.clone();
-        tokio::spawn(async move { recv_loop_v6(state, v6).await });
+        tasks.spawn(async move { recv_loop_v6(state, v6).await });
     }
 
     {
         let state = state.clone();
-        tokio::spawn(async move { announcer(state, v4, v6, known).await });
+        tasks.spawn(async move { announcer(state, v4, v6, known).await });
     }
-    tokio::spawn(async move { expire_loop(state).await });
+    tasks.spawn(async move { expire_loop(state).await });
     Ok(())
 }
 
@@ -142,15 +143,18 @@ async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock
     }
     let ep = Endpoint {
         device_id: a.id.clone(),
-        device_name: a.name.clone(),
+        device_name: if a.name.trim().is_empty() {
+            "Unknown".into()
+        } else {
+            a.name.clone()
+        },
         platform: a.platform.clone(),
         version: a.v,
         tcp_port: a.tcp_port,
         discovery_port: a.discovery_port,
     };
-    let addr = src.ip().to_string();
-    let (changed, _is_new) = upsert_peer(state, ep.clone(), addr, !a.reply).await;
-    if changed {
+    let addr = src.ip().to_canonical().to_string();
+    if upsert_peer(state, ep.clone(), addr).await {
         emit_peers(state).await;
     }
 

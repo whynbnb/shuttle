@@ -42,24 +42,37 @@ const _decoder = JsonDecoder();
 class ShuttleCore {
   final DynamicLibrary _lib;
 
-  late final _InitDart _init = _lib.lookupFunction<_InitC, _InitDart>('shuttle_init');
-  late final _StartDart _start = _lib.lookupFunction<_StartC, _StartDart>('shuttle_start');
-  late final _StopDart _stop = _lib.lookupFunction<_StopC, _StopDart>('shuttle_stop');
-  late final _NoArgJsonDart _getPeers =
-      _lib.lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_peers');
-  late final _NoArgJsonDart _getTransfers =
-      _lib.lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_transfers');
-  late final _SendDart _send = _lib.lookupFunction<_SendC, _SendDart>('shuttle_send');
-  late final _SendDart _sendText =
-      _lib.lookupFunction<_SendC, _SendDart>('shuttle_send_text');
-  late final _StrArgDart _cancel = _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_cancel');
-  late final _RespondDart _respond =
-      _lib.lookupFunction<_RespondC, _RespondDart>('shuttle_respond');
-  late final _StrArgDart _setDeviceName =
-      _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_device_name');
-  late final _StrArgDart _setConfig =
-      _lib.lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_config');
-  late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>('shuttle_string_free');
+  late final _InitDart _init = _lib.lookupFunction<_InitC, _InitDart>(
+    'shuttle_init',
+  );
+  late final _StartDart _start = _lib.lookupFunction<_StartC, _StartDart>(
+    'shuttle_start',
+  );
+  late final _StopDart _stop = _lib.lookupFunction<_StopC, _StopDart>(
+    'shuttle_stop',
+  );
+  late final _NoArgJsonDart _getPeers = _lib
+      .lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_peers');
+  late final _NoArgJsonDart _getTransfers = _lib
+      .lookupFunction<_NoArgJsonC, _NoArgJsonDart>('shuttle_get_transfers');
+  late final _SendDart _send = _lib.lookupFunction<_SendC, _SendDart>(
+    'shuttle_send',
+  );
+  late final _SendDart _sendText = _lib.lookupFunction<_SendC, _SendDart>(
+    'shuttle_send_text',
+  );
+  late final _StrArgDart _cancel = _lib.lookupFunction<_StrArgC, _StrArgDart>(
+    'shuttle_cancel',
+  );
+  late final _RespondDart _respond = _lib
+      .lookupFunction<_RespondC, _RespondDart>('shuttle_respond');
+  late final _StrArgDart _setDeviceName = _lib
+      .lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_device_name');
+  late final _StrArgDart _setConfig = _lib
+      .lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_config');
+  late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>(
+    'shuttle_string_free',
+  );
 
   NativeCallable<_NativeEventCb>? _callable;
   final _events = StreamController<Map<String, dynamic>>.broadcast();
@@ -112,7 +125,9 @@ class ShuttleCore {
     } catch (e) {
       errors.add('executable: $e');
     }
-    throw StateError('Unable to load shuttle_core native library:\n${errors.join('\n')}');
+    throw StateError(
+      'Unable to load shuttle_core native library:\n${errors.join('\n')}',
+    );
   }
 
   void _registerCallback() {
@@ -124,7 +139,7 @@ class ShuttleCore {
     if (ptr == nullptr) return;
     try {
       final raw = ptr.toDartString();
-      if (raw.isNotEmpty) {
+      if (raw.isNotEmpty && !_events.isClosed) {
         final decoded = _decoder.convert(raw);
         if (decoded is Map<String, dynamic>) _events.add(decoded);
       }
@@ -140,8 +155,12 @@ class ShuttleCore {
     if (res == nullptr) return null;
     final out = res.toDartString();
     _free(res);
-    final v = _decoder.convert(out);
-    return v is Map<String, dynamic> ? v : null;
+    try {
+      final v = _decoder.convert(out);
+      return v is Map<String, dynamic> ? v : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   // ---- public API ----
@@ -157,22 +176,38 @@ class ShuttleCore {
 
   List<PeerInfo> getPeers() {
     final res = _getPeers();
+    if (res == nullptr) return [];
     final raw = res.toDartString();
     _free(res);
-    final list = _decoder.convert(raw);
-    if (list is List) {
-      return list.map((e) => PeerInfo.fromJson(e as Map<String, dynamic>)).toList();
+    try {
+      final list = _decoder.convert(raw);
+      if (list is List) {
+        return list
+            .whereType<Map<String, dynamic>>()
+            .map(PeerInfo.fromJson)
+            .toList();
+      }
+    } catch (_) {
+      // ignore malformed snapshot
     }
     return [];
   }
 
   List<TransferInfo> getTransfers() {
     final res = _getTransfers();
+    if (res == nullptr) return [];
     final raw = res.toDartString();
     _free(res);
-    final list = _decoder.convert(raw);
-    if (list is List) {
-      return list.map((e) => TransferInfo.fromJson(e as Map<String, dynamic>)).toList();
+    try {
+      final list = _decoder.convert(raw);
+      if (list is List) {
+        return list
+            .whereType<Map<String, dynamic>>()
+            .map(TransferInfo.fromJson)
+            .toList();
+      }
+    } catch (_) {
+      // ignore malformed snapshot
     }
     return [];
   }
@@ -222,7 +257,13 @@ class ShuttleCore {
   }
 
   void dispose() {
+    // Stop the native side first so it can never invoke the native callback
+    // after we close the NativeCallable.
+    _stop();
     _callable?.close();
-    _events.close();
+    _callable = null;
+    if (!_events.isClosed) {
+      _events.close();
+    }
   }
 }

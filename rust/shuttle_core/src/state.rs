@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
@@ -172,12 +171,16 @@ pub enum Event {
         files: Vec<TransferFile>,
         total_bytes: u64,
     },
+    /// Sent when an incoming prompt is no longer valid (user declined, timed
+    /// out, or the sender vanished), so the UI can drop queued prompts.
+    IncomingClosed { transfer_id: String },
     Log { level: String, message: String },
 }
 
 pub struct ActiveRecv {
     pub session: tokio::sync::Mutex<RecvSession>,
     pub conns: AtomicUsize,
+    pub cancel: Arc<AtomicBool>,
 }
 
 pub struct RecvSession {
@@ -222,26 +225,34 @@ pub struct AppState {
     pub transfers: RwLock<HashMap<String, TransferInfo>>,
     pub progress: RwLock<HashMap<String, Arc<TransferProgress>>>,
     pub active_recv: RwLock<HashMap<String, Arc<ActiveRecv>>>,
+    /// Cancellation flags for outgoing transfers.
     pub cancel: RwLock<HashMap<String, Arc<AtomicBool>>>,
+    /// Cancellation flags for incoming transfers (kept separate so a remote
+    /// transfer id can never overwrite a local outgoing transfer's flag).
+    pub recv_cancel: RwLock<HashMap<String, Arc<AtomicBool>>>,
     pub pending: tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>,
     pub event_tx: mpsc::UnboundedSender<Event>,
 }
 
-static STATE: OnceCell<Arc<AppState>> = OnceCell::new();
-static EVENT_CB: OnceCell<usize> = OnceCell::new();
+static STATE: std::sync::Mutex<Option<Arc<AppState>>> = std::sync::Mutex::new(None);
+static EVENT_CB: AtomicUsize = AtomicUsize::new(0);
 
 pub type EventCallback = unsafe extern "C" fn(*const std::os::raw::c_char, usize);
 
 pub fn set_event_cb(cb: usize) {
-    let _ = EVENT_CB.set(cb);
+    EVENT_CB.store(cb, Ordering::Release);
+}
+
+pub fn clear_event_cb() {
+    EVENT_CB.store(0, Ordering::Release);
 }
 
 pub fn emit(state: &Arc<AppState>, ev: Event) {
     let _ = state.event_tx.send(ev);
 }
 
-pub fn init_state(cfg: Config) -> Arc<AppState> {
-    let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>) {
+    let (tx, rx) = mpsc::unbounded_channel::<Event>();
     let device_id = load_or_create_identity(&cfg.data_path());
     let state = Arc::new(AppState {
         device_id,
@@ -251,45 +262,54 @@ pub fn init_state(cfg: Config) -> Arc<AppState> {
         progress: RwLock::new(HashMap::new()),
         active_recv: RwLock::new(HashMap::new()),
         cancel: RwLock::new(HashMap::new()),
+        recv_cancel: RwLock::new(HashMap::new()),
         pending: tokio::sync::Mutex::new(HashMap::new()),
         event_tx: tx,
     });
+    if let Ok(mut slot) = STATE.lock() {
+        *slot = Some(state.clone());
+    }
+    (state, rx)
+}
 
-    // Event pump: serialize and hand off to the Dart callback.
-    tokio::spawn(async move {
-        // Coalesce peer updates.
-        let mut dirty_peer: Option<Vec<PeerInfo>> = None;
-        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(400));
-        loop {
-            tokio::select! {
-                maybe = rx.recv() => {
-                    match maybe {
-                        Some(Event::Peers { peers }) => { dirty_peer = Some(peers); }
-                        Some(ev) => { dispatch(&ev); }
-                        None => break,
-                    }
-                }
-                _ = ticker.tick() => {
-                    if let Some(p) = dirty_peer.take() {
-                        dispatch(&Event::Peers { peers: p });
-                    }
-                }
-            }
-        }
-    });
-
-    let _ = STATE.set(state.clone());
-    state
+pub fn clear_state() {
+    if let Ok(mut slot) = STATE.lock() {
+        *slot = None;
+    }
 }
 
 pub fn state() -> Option<Arc<AppState>> {
-    STATE.get().cloned()
+    STATE.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// Event pump: serialize events and hand them off to the Dart callback.
+/// Peer updates are coalesced to keep the FFI bridge cheap.
+pub async fn event_pump(mut rx: mpsc::UnboundedReceiver<Event>) {
+    let mut dirty_peer: Option<Vec<PeerInfo>> = None;
+    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(400));
+    loop {
+        tokio::select! {
+            maybe = rx.recv() => {
+                match maybe {
+                    Some(Event::Peers { peers }) => { dirty_peer = Some(peers); }
+                    Some(ev) => { dispatch(&ev); }
+                    None => break,
+                }
+            }
+            _ = ticker.tick() => {
+                if let Some(p) = dirty_peer.take() {
+                    dispatch(&Event::Peers { peers: p });
+                }
+            }
+        }
+    }
 }
 
 fn dispatch(ev: &Event) {
-    let Some(cb) = EVENT_CB.get() else {
+    let cb = EVENT_CB.load(Ordering::Acquire);
+    if cb == 0 {
         return;
-    };
+    }
     let s = match serde_json::to_string(ev) {
         Ok(s) => s,
         Err(_) => return,
@@ -302,40 +322,44 @@ fn dispatch(ev: &Event) {
     // string is handed to Dart, which frees it via `shuttle_string_free`.
     let ptr = c.into_raw();
     unsafe {
-        let f: EventCallback = std::mem::transmute(*cb);
+        let f: EventCallback = std::mem::transmute(cb);
         f(ptr, 0);
     }
 }
 
 // ---- peer helpers ----
 
-pub async fn upsert_peer(
-    state: &Arc<AppState>,
-    ep: Endpoint,
-    addr: String,
-    reply_requested: bool,
-) -> (bool, bool) {
-    // returns (changed, should_reply)
+pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> bool {
+    // Returns whether the observable peer snapshot changed.
     let mut peers = state.peers.write().await;
     let mut changed = false;
-    let should_reply;
     match peers.get_mut(&ep.device_id) {
         Some(p) => {
-            if !p.addresses.contains(&addr) {
-                p.addresses.push(addr.clone());
-                changed = true;
-            }
-            if p.endpoint.device_name != ep.device_name || p.endpoint.tcp_port != ep.tcp_port {
-                p.endpoint = ep.clone();
-                changed = true;
-            }
             let was_offline = !p.online();
+            // Keep the most recently seen address first and bound the list so
+            // stale addresses from old networks don't pile up forever.
+            if p.addresses.first().map(|a| a != &addr).unwrap_or(true) {
+                p.addresses.retain(|a| a != &addr);
+                p.addresses.insert(0, addr);
+                if p.addresses.len() > 8 {
+                    p.addresses.truncate(8);
+                }
+                changed = true;
+            }
+            if p.endpoint.device_name != ep.device_name
+                || p.endpoint.platform != ep.platform
+                || p.endpoint.tcp_port != ep.tcp_port
+                || p.endpoint.discovery_port != ep.discovery_port
+                || p.endpoint.version != ep.version
+            {
+                p.endpoint = ep;
+                changed = true;
+            }
             p.last_seen = now_ms();
             p.seen_count = p.seen_count.saturating_add(1);
             if was_offline {
                 changed = true;
             }
-            should_reply = false;
         }
         None => {
             peers.insert(
@@ -348,11 +372,9 @@ pub async fn upsert_peer(
                 },
             );
             changed = true;
-            should_reply = true;
         }
     }
-    let _ = reply_requested;
-    (changed, should_reply)
+    changed
 }
 
 pub async fn peer_snapshot(state: &Arc<AppState>) -> Vec<PeerInfo> {
@@ -387,6 +409,7 @@ pub async fn progress_pump(state: Arc<AppState>) {
             meters.clear();
             continue;
         }
+        meters.retain(|id, _| entries.iter().any(|(eid, _)| eid == id));
         let mut snapshots = Vec::new();
         {
             let mut transfers = state.transfers.write().await;
@@ -401,7 +424,7 @@ pub async fn progress_pump(state: Arc<AppState>) {
                     if let Some(a) = p.files.get(i) {
                         f.done = a.load(Ordering::Relaxed);
                     }
-                    if f.size > 0 && f.done >= f.size {
+                    if f.done >= f.size {
                         if f.status != "done" {
                             f.status = "done".into();
                         }
@@ -409,7 +432,13 @@ pub async fn progress_pump(state: Arc<AppState>) {
                         f.status = "active".into();
                     }
                 }
-                let m = meters.entry(id.clone()).or_insert_with(SpeedMeter::new);
+                let m = meters.entry(id.clone()).or_insert_with(|| {
+                    // Seed with the already-present bytes so resumed/deduped
+                    // transfers don't report a bogus initial speed spike.
+                    let mut sm = SpeedMeter::new();
+                    sm.last_bytes = done;
+                    sm
+                });
                 t.speed = m.tick(done);
                 snapshots.push(t.clone());
             }

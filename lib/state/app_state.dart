@@ -17,7 +17,9 @@ class AppState extends ChangeNotifier {
   final List<TransferInfo> transfers = [];
   final List<TextInfo> texts = [];
   final List<LogEntry> logs = [];
-  IncomingRequest? incoming;
+  final List<IncomingRequest> _incomingQueue = [];
+  IncomingRequest? get incoming =>
+      _incomingQueue.isEmpty ? null : _incomingQueue.first;
 
   String deviceId = '';
   bool running = false;
@@ -57,12 +59,28 @@ class AppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final support = await getApplicationSupportDirectory();
-      final home = Platform.environment['HOME'] ?? Directory.current.path;
 
       deviceName = prefs.getString('deviceName')?.trim().isNotEmpty == true
           ? prefs.getString('deviceName')!
           : _defaultName();
-      downloadDir = prefs.getString('downloadDir') ?? '$home/Downloads';
+      final savedDir = prefs.getString('downloadDir')?.trim();
+      downloadDir = (savedDir != null && savedDir.isNotEmpty)
+          ? savedDir
+          : await _defaultDownloadDir();
+      try {
+        await Directory(downloadDir).create(recursive: true);
+      } catch (_) {
+        // A stale/unwritable saved folder (e.g. from an older Android build)
+        // should not break receiving: fall back to the platform default.
+        final fallback = await _defaultDownloadDir();
+        if (fallback != downloadDir) {
+          downloadDir = fallback;
+          try {
+            await Directory(downloadDir).create(recursive: true);
+            await prefs.setString('downloadDir', downloadDir);
+          } catch (_) {}
+        }
+      }
       autoAccept = prefs.getBool('autoAccept') ?? true;
       maxConnections = prefs.getInt('maxConnections') ?? 8;
       _localeCode = prefs.getString('locale') ?? 'system';
@@ -92,15 +110,15 @@ class AppState extends ChangeNotifier {
   }
 
   CoreConfig _buildConfig() => CoreConfig(
-        deviceName: deviceName,
-        downloadDir: downloadDir,
-        tcpPort: tcpPort,
-        discoveryPort: discoveryPort,
-        autoAccept: autoAccept,
-        maxConnections: maxConnections,
-        dataDir: _dataDir,
-        platform: _platformId(),
-      );
+    deviceName: deviceName,
+    downloadDir: downloadDir,
+    tcpPort: tcpPort,
+    discoveryPort: discoveryPort,
+    autoAccept: autoAccept,
+    maxConnections: maxConnections,
+    dataDir: _dataDir,
+    platform: _platformId(),
+  );
 
   String _platformId() {
     if (Platform.isMacOS) return 'macos';
@@ -120,13 +138,36 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<String> _defaultDownloadDir() async {
+    try {
+      final downloads = await getDownloadsDirectory();
+      if (downloads != null && downloads.path.isNotEmpty) return downloads.path;
+    } catch (_) {
+      // Unsupported on some mobile platforms; fall through.
+    }
+    try {
+      if (Platform.isAndroid) {
+        final ext = await getExternalStorageDirectory();
+        if (ext != null) return ext.path;
+      }
+      final docs = await getApplicationDocumentsDirectory();
+      return '${docs.path}/Downloads';
+    } catch (_) {
+      final home = Platform.environment['HOME'] ?? Directory.current.path;
+      return '$home/Downloads';
+    }
+  }
+
   void _onEvent(Map<String, dynamic> ev) {
     switch (ev['type']) {
       case 'peers':
         peers
           ..clear()
-          ..addAll(((ev['peers'] as List?) ?? [])
-              .map((e) => PeerInfo.fromJson(e as Map<String, dynamic>)));
+          ..addAll(
+            ((ev['peers'] as List?) ?? []).map(
+              (e) => PeerInfo.fromJson(e as Map<String, dynamic>),
+            ),
+          );
         break;
       case 'transfer':
         final t = TransferInfo.fromJson(ev['transfer'] as Map<String, dynamic>);
@@ -150,7 +191,7 @@ class AppState extends ChangeNotifier {
         if (texts.length > 50) texts.removeRange(50, texts.length);
         break;
       case 'incoming':
-        incoming = IncomingRequest(
+        final req = IncomingRequest(
           transferId: ev['transfer_id'] as String? ?? '',
           from: PeerInfo.fromJson(ev['from'] as Map<String, dynamic>),
           files: ((ev['files'] as List?) ?? [])
@@ -158,9 +199,22 @@ class AppState extends ChangeNotifier {
               .toList(),
           totalBytes: (ev['total_bytes'] as num?)?.toInt() ?? 0,
         );
+        if (!_incomingQueue.any((r) => r.transferId == req.transferId)) {
+          _incomingQueue.add(req);
+        }
+        break;
+      case 'incoming_closed':
+        final id = ev['transfer_id'] as String? ?? '';
+        _incomingQueue.removeWhere((r) => r.transferId == id);
         break;
       case 'log':
-        logs.insert(0, LogEntry(ev['level'] as String? ?? 'info', ev['message'] as String? ?? ''));
+        logs.insert(
+          0,
+          LogEntry(
+            ev['level'] as String? ?? 'info',
+            ev['message'] as String? ?? '',
+          ),
+        );
         if (logs.length > 200) logs.removeRange(200, logs.length);
         break;
     }
@@ -171,7 +225,10 @@ class AppState extends ChangeNotifier {
     if (paths.isEmpty) return;
     final id = _core?.send(targetId, paths);
     if (id == null) {
-      logs.insert(0, LogEntry('error', 'Failed to start transfer to $targetId'));
+      logs.insert(
+        0,
+        LogEntry('error', 'Failed to start transfer to $targetId'),
+      );
       notifyListeners();
     }
   }
@@ -192,11 +249,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void respondIncoming(bool accept) {
-    final req = incoming;
-    if (req == null) return;
-    _core?.respond(req.transferId, accept);
-    incoming = null;
+  void respondIncoming(String transferId, bool accept) {
+    final idx = _incomingQueue.indexWhere((r) => r.transferId == transferId);
+    if (idx < 0) return;
+    _incomingQueue.removeAt(idx);
+    _core?.respond(transferId, accept);
     notifyListeners();
   }
 
@@ -232,6 +289,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _sub?.cancel();
     _core?.dispose();
+    _core = null;
     super.dispose();
   }
 }

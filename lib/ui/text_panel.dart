@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -31,7 +33,10 @@ class TextPanel extends StatelessWidget {
                   color: theme.colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: Text('${texts.length}', style: theme.textTheme.labelSmall),
+                child: Text(
+                  '${texts.length}',
+                  style: theme.textTheme.labelSmall,
+                ),
               ),
             ],
           ],
@@ -78,11 +83,20 @@ class TextPanel extends StatelessWidget {
   Future<void> _pasteAndSend(BuildContext context) async {
     final l10n = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      data = null;
+    }
     if (!context.mounted) return;
     final text = data?.text;
     if (text == null || text.trim().isEmpty) {
       messenger.showSnackBar(SnackBar(content: Text(l10n.clipboardEmpty)));
+      return;
+    }
+    if (utf8.encode(text).length > kMaxTextBytes) {
+      messenger.showSnackBar(SnackBar(content: Text(l10n.textTooLarge)));
       return;
     }
     final peer = await pickOnlinePeer(context, state);
@@ -111,7 +125,11 @@ class _EmptyTexts extends StatelessWidget {
         child: Center(
           child: Column(
             children: [
-              Icon(Icons.notes_outlined, size: 26, color: theme.colorScheme.onSurfaceVariant),
+              Icon(
+                Icons.notes_outlined,
+                size: 26,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               const SizedBox(height: 12),
               Text(
                 text,
@@ -139,7 +157,9 @@ class _TextCard extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
 
     final time = _formatTime(text.at);
-    final who = text.isSend ? l10n.sentTo(text.peerName) : l10n.receivedFrom(text.peerName);
+    final who = text.isSend
+        ? l10n.sentTo(text.peerName)
+        : l10n.receivedFrom(text.peerName);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -158,8 +178,8 @@ class _TextCard extends StatelessWidget {
                 text.isError
                     ? Icons.error_outline
                     : text.isSend
-                        ? Icons.arrow_upward
-                        : Icons.arrow_downward,
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
                 size: 18,
                 color: text.isError ? scheme.error : scheme.onSurfaceVariant,
               ),
@@ -202,7 +222,9 @@ class _TextCard extends StatelessWidget {
                       text.error!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(color: scheme.error),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.error,
+                      ),
                     ),
                   ],
                 ],
@@ -246,7 +268,11 @@ class _TextCard extends StatelessWidget {
 
   Future<void> _copy(BuildContext context) async {
     final l10n = AppLocalizations.of(context);
-    await Clipboard.setData(ClipboardData(text: text.text));
+    try {
+      await Clipboard.setData(ClipboardData(text: text.text));
+    } catch (_) {
+      return;
+    }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()

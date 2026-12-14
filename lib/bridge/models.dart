@@ -18,14 +18,15 @@ class PeerInfo {
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> j) => PeerInfo(
-        id: j['id'] as String? ?? '',
-        name: j['name'] as String? ?? 'Unknown',
-        platform: j['platform'] as String? ?? '',
-        tcpPort: (j['tcp_port'] as num?)?.toInt() ?? 0,
-        addresses: (j['addresses'] as List?)?.map((e) => e.toString()).toList() ?? [],
-        lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
-        online: j['online'] as bool? ?? false,
-      );
+    id: j['id'] as String? ?? '',
+    name: j['name'] as String? ?? 'Unknown',
+    platform: j['platform'] as String? ?? '',
+    tcpPort: (j['tcp_port'] as num?)?.toInt() ?? 0,
+    addresses:
+        (j['addresses'] as List?)?.map((e) => e.toString()).toList() ?? [],
+    lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
+    online: j['online'] as bool? ?? false,
+  );
 }
 
 class TransferFileInfo {
@@ -46,13 +47,13 @@ class TransferFileInfo {
   });
 
   factory TransferFileInfo.fromJson(Map<String, dynamic> j) => TransferFileInfo(
-        id: (j['id'] as num?)?.toInt() ?? 0,
-        name: j['name'] as String? ?? '',
-        size: (j['size'] as num?)?.toInt() ?? 0,
-        done: (j['done'] as num?)?.toInt() ?? 0,
-        path: j['path'] as String? ?? '',
-        status: j['status'] as String? ?? '',
-      );
+    id: (j['id'] as num?)?.toInt() ?? 0,
+    name: j['name'] as String? ?? '',
+    size: (j['size'] as num?)?.toInt() ?? 0,
+    done: (j['done'] as num?)?.toInt() ?? 0,
+    path: j['path'] as String? ?? '',
+    status: j['status'] as String? ?? '',
+  );
 }
 
 class TransferInfo {
@@ -88,25 +89,28 @@ class TransferInfo {
   bool get isActive => status == 'active' || status == 'pending';
   bool get isDone => status == 'done';
   bool get isError => status == 'error' || status == 'cancelled';
-  double get progress => totalBytes <= 0 ? 0 : (doneBytes / totalBytes).clamp(0, 1).toDouble();
+  double get progress => totalBytes <= 0
+      ? (isDone ? 1 : 0)
+      : (doneBytes / totalBytes).clamp(0, 1).toDouble();
 
   factory TransferInfo.fromJson(Map<String, dynamic> j) => TransferInfo(
-        id: j['id'] as String? ?? '',
-        direction: j['direction'] as String? ?? 'send',
-        peerId: j['peer_id'] as String? ?? '',
-        peerName: j['peer_name'] as String? ?? '',
-        status: j['status'] as String? ?? 'pending',
-        totalBytes: (j['total_bytes'] as num?)?.toInt() ?? 0,
-        doneBytes: (j['done_bytes'] as num?)?.toInt() ?? 0,
-        speed: (j['speed'] as num?)?.toInt() ?? 0,
-        files: (j['files'] as List?)
-                ?.map((e) => TransferFileInfo.fromJson(e as Map<String, dynamic>))
-                .toList() ??
-            [],
-        error: j['error'] as String?,
-        startedAt: (j['started_at'] as num?)?.toInt() ?? 0,
-        finishedAt: (j['finished_at'] as num?)?.toInt() ?? 0,
-      );
+    id: j['id'] as String? ?? '',
+    direction: j['direction'] as String? ?? 'send',
+    peerId: j['peer_id'] as String? ?? '',
+    peerName: j['peer_name'] as String? ?? '',
+    status: j['status'] as String? ?? 'pending',
+    totalBytes: (j['total_bytes'] as num?)?.toInt() ?? 0,
+    doneBytes: (j['done_bytes'] as num?)?.toInt() ?? 0,
+    speed: (j['speed'] as num?)?.toInt() ?? 0,
+    files:
+        (j['files'] as List?)
+            ?.map((e) => TransferFileInfo.fromJson(e as Map<String, dynamic>))
+            .toList() ??
+        [],
+    error: j['error'] as String?,
+    startedAt: (j['started_at'] as num?)?.toInt() ?? 0,
+    finishedAt: (j['finished_at'] as num?)?.toInt() ?? 0,
+  );
 }
 
 class TextInfo {
@@ -134,15 +138,15 @@ class TextInfo {
   bool get isError => status == 'error';
 
   factory TextInfo.fromJson(Map<String, dynamic> j) => TextInfo(
-        id: j['id'] as String? ?? '',
-        direction: j['direction'] as String? ?? 'receive',
-        peerId: j['peer_id'] as String? ?? '',
-        peerName: j['peer_name'] as String? ?? 'Unknown',
-        status: j['status'] as String? ?? '',
-        text: j['text'] as String? ?? '',
-        error: j['error'] as String?,
-        at: (j['at'] as num?)?.toInt() ?? 0,
-      );
+    id: j['id'] as String? ?? '',
+    direction: j['direction'] as String? ?? 'receive',
+    peerId: j['peer_id'] as String? ?? '',
+    peerName: j['peer_name'] as String? ?? 'Unknown',
+    status: j['status'] as String? ?? '',
+    text: j['text'] as String? ?? '',
+    error: j['error'] as String?,
+    at: (j['at'] as num?)?.toInt() ?? 0,
+  );
 }
 
 class IncomingRequest {
@@ -189,16 +193,18 @@ class CoreConfig {
   });
 
   Map<String, dynamic> toJson() => {
-        'device_name': deviceName,
-        'download_dir': downloadDir,
-        'tcp_port': tcpPort,
-        'discovery_port': discoveryPort,
-        'auto_accept': autoAccept,
-        'max_connections': maxConnections,
-        'data_dir': dataDir,
-        'platform': platform,
-      };
+    'device_name': deviceName,
+    'download_dir': downloadDir,
+    'tcp_port': tcpPort,
+    'discovery_port': discoveryPort,
+    'auto_accept': autoAccept,
+    'max_connections': maxConnections,
+    'data_dir': dataDir,
+    'platform': platform,
+  };
 }
+
+const int kMaxTextBytes = 1024 * 1024;
 
 String formatBytes(num? bytes, {int decimals = 1}) {
   final b = (bytes ?? 0).toDouble();

@@ -37,6 +37,7 @@
     }
   },
   "transferFailed": "Transfer failed",
+  "cancelled": "Cancelled",
   "sentTo": "To {name}",
   "@sentTo": { "placeholders": { "name": { "type": "String" } } },
   "receivedFrom": "From {name}",
@@ -91,6 +92,7 @@
   "copy": "Copy",
   "copied": "Copied to clipboard",
   "clipboardEmpty": "Clipboard is empty",
+  "textTooLarge": "Text is too large (max 1 MB)",
   "noTexts": "No text yet",
   "textHint": "Type or paste text…",
   "clear": "Clear",

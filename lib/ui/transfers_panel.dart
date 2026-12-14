@@ -28,12 +28,18 @@ class TransfersPanel extends StatelessWidget {
               if (transfers.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: Text('${transfers.length}', style: theme.textTheme.labelSmall),
+                  child: Text(
+                    '${transfers.length}',
+                    style: theme.textTheme.labelSmall,
+                  ),
                 ),
               ],
               const Spacer(),
@@ -72,7 +78,11 @@ class _EmptyTransfers extends StatelessWidget {
         child: Center(
           child: Column(
             children: [
-              Icon(Icons.inbox_outlined, size: 26, color: theme.colorScheme.onSurfaceVariant),
+              Icon(
+                Icons.inbox_outlined,
+                size: 26,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               const SizedBox(height: 12),
               Text(
                 text,
@@ -101,7 +111,9 @@ class _TransferCard extends StatelessWidget {
     final sending = transfer.isSend;
 
     final String subtitle;
-    if (transfer.isError) {
+    if (transfer.status == 'cancelled') {
+      subtitle = l10n.cancelled;
+    } else if (transfer.isError) {
       subtitle = transfer.error ?? l10n.transferFailed;
     } else if (transfer.isDone) {
       subtitle = l10n.completedSize(formatBytes(transfer.totalBytes));
@@ -130,12 +142,14 @@ class _TransferCard extends StatelessWidget {
                   transfer.isError
                       ? Icons.error_outline
                       : transfer.isDone
-                          ? Icons.check_circle_outline
-                          : sending
-                              ? Icons.arrow_upward
-                              : Icons.arrow_downward,
+                      ? Icons.check_circle_outline
+                      : sending
+                      ? Icons.arrow_upward
+                      : Icons.arrow_downward,
                   size: 20,
-                  color: transfer.isError ? scheme.error : scheme.onSurfaceVariant,
+                  color: transfer.isError
+                      ? scheme.error
+                      : scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -143,7 +157,9 @@ class _TransferCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        sending ? l10n.sentTo(transfer.peerName) : l10n.receivedFrom(transfer.peerName),
+                        sending
+                            ? l10n.sentTo(transfer.peerName)
+                            : l10n.receivedFrom(transfer.peerName),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyLarge,
@@ -154,7 +170,9 @@ class _TransferCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: transfer.isError ? scheme.error : scheme.onSurfaceVariant,
+                          color: transfer.isError
+                              ? scheme.error
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -215,12 +233,17 @@ class _TransferCard extends StatelessWidget {
     final target = t.files.isNotEmpty ? t.files.first.path : null;
     if (target == null || target.isEmpty) return;
     final dir = File(target).parent.path;
+    var opened = false;
     try {
-      await launchUrl(Uri.file(dir));
+      opened = await launchUrl(
+        Uri.file(dir),
+        mode: LaunchMode.externalApplication,
+      );
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(dir)));
-      }
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(dir)));
     }
   }
 }

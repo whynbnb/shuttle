@@ -1,6 +1,5 @@
 use std::io;
 
-use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -42,14 +41,4 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<(u8, Vec<
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf).await?;
     Ok((kind, buf))
-}
-
-pub async fn read_json<R, T>(r: &mut R) -> io::Result<(u8, T)>
-where
-    R: AsyncRead + Unpin,
-    T: DeserializeOwned,
-{
-    let (kind, buf) = read_frame(r).await?;
-    let val = serde_json::from_slice(&buf)?;
-    Ok((kind, val))
 }

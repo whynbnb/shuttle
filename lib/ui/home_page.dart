@@ -42,7 +42,10 @@ class _HomePageState extends State<HomePage> {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
         await _showIncoming(incoming);
+        if (!mounted) return;
         _dialogOpen = false;
+        // Another request may have been queued while the dialog was open.
+        _onState();
       });
     }
   }
@@ -66,7 +69,10 @@ class _HomePageState extends State<HomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.incomingSummary(req.files.length, formatBytes(req.totalBytes)),
+                  l10n.incomingSummary(
+                    req.files.length,
+                    formatBytes(req.totalBytes),
+                  ),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -82,8 +88,15 @@ class _HomePageState extends State<HomePage> {
                       return ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.insert_drive_file_outlined, size: 20),
-                        title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        leading: const Icon(
+                          Icons.insert_drive_file_outlined,
+                          size: 20,
+                        ),
+                        title: Text(
+                          f.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         trailing: Text(formatBytes(f.size)),
                       );
                     },
@@ -105,7 +118,7 @@ class _HomePageState extends State<HomePage> {
         );
       },
     );
-    state.respondIncoming(accepted ?? false);
+    state.respondIncoming(req.transferId, accepted ?? false);
   }
 
   @override
@@ -123,8 +136,8 @@ class _HomePageState extends State<HomePage> {
             Text(
               '齐达',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -142,7 +155,10 @@ class _HomePageState extends State<HomePage> {
         onDragExited: (_) => setState(() => _dragging = false),
         onDragDone: (detail) {
           setState(() => _dragging = false);
-          final paths = detail.files.map((f) => f.path).where((p) => p.isNotEmpty).toList();
+          final paths = detail.files
+              .map((f) => f.path)
+              .where((p) => p.isNotEmpty)
+              .toList();
           chooseDeviceThenSend(context, state, paths);
         },
         child: Stack(
@@ -267,7 +283,10 @@ class _StatusCard extends StatelessWidget {
             CircleAvatar(
               radius: 24,
               backgroundColor: scheme.primaryContainer,
-              child: Icon(Icons.computer_outlined, color: scheme.onPrimaryContainer),
+              child: Icon(
+                Icons.computer_outlined,
+                color: scheme.onPrimaryContainer,
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -323,13 +342,19 @@ class _StatusPill extends StatelessWidget {
             SizedBox(
               width: 14,
               height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: scheme.primary,
+              ),
             )
           else
             Container(
               width: 8,
               height: 8,
-              decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
             ),
           const SizedBox(width: 8),
           Text(
@@ -357,9 +382,8 @@ class _Pill extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: scheme.onSurfaceVariant),
       ),
     );
   }
@@ -421,7 +445,10 @@ class _DevicesSection extends StatelessWidget {
                 runSpacing: 12,
                 children: [
                   for (final p in peers)
-                    SizedBox(width: cardWidth, child: DeviceCard(peer: p, state: state)),
+                    SizedBox(
+                      width: cardWidth,
+                      child: DeviceCard(peer: p, state: state),
+                    ),
                 ],
               );
             },
@@ -435,7 +462,11 @@ class _EmptyCard extends StatelessWidget {
   final IconData icon;
   final String text;
   final bool spinner;
-  const _EmptyCard({required this.icon, required this.text, this.spinner = false});
+  const _EmptyCard({
+    required this.icon,
+    required this.text,
+    this.spinner = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -488,7 +519,10 @@ class _FatalError extends StatelessWidget {
           children: [
             Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
             const SizedBox(height: 16),
-            Text(AppLocalizations.of(context).coreStartFailed, style: theme.textTheme.titleLarge),
+            Text(
+              AppLocalizations.of(context).coreStartFailed,
+              style: theme.textTheme.titleLarge,
+            ),
             const SizedBox(height: 10),
             SelectableText(
               message,

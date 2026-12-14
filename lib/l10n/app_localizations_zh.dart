@@ -91,6 +91,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transferFailed => '传输失败';
 
   @override
+  String get cancelled => '已取消';
+
+  @override
   String sentTo(String name) {
     return '发送至 $name';
   }
@@ -185,6 +188,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clipboardEmpty => '剪贴板为空';
+
+  @override
+  String get textTooLarge => '文本过大（上限 1 MB）';
 
   @override
   String get noTexts => '暂无文本';

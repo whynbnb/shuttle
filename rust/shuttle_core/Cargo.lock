@@ -251,7 +251,6 @@ dependencies = [
  "anyhow",
  "dirs",
  "libc",
- "once_cell",
  "serde",
  "serde_json",
  "socket2",

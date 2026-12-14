@@ -30,7 +30,9 @@ class _SettingsSheet extends StatefulWidget {
 }
 
 class _SettingsSheetState extends State<_SettingsSheet> {
-  late final TextEditingController _name = TextEditingController(text: widget.state.deviceName);
+  late final TextEditingController _name = TextEditingController(
+    text: widget.state.deviceName,
+  );
   late String _dir = widget.state.downloadDir;
   late bool _autoAccept = widget.state.autoAccept;
   late double _connections = widget.state.maxConnections.toDouble();
@@ -59,7 +61,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           children: [
             Row(
               children: [
-                Expanded(child: Text(l10n.settings, style: theme.textTheme.titleLarge)),
+                Expanded(
+                  child: Text(l10n.settings, style: theme.textTheme.titleLarge),
+                ),
                 IconButton(
                   tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                   onPressed: () => Navigator.of(context).maybePop(),
@@ -85,8 +89,17 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             InkWell(
               borderRadius: BorderRadius.circular(12),
               onTap: () async {
-                final d = await FilePicker.getDirectoryPath();
-                if (d != null && d.isNotEmpty) setState(() => _dir = d);
+                final String? d;
+                try {
+                  d = await FilePicker.getDirectoryPath();
+                } catch (_) {
+                  return;
+                }
+                if (!mounted) return;
+                if (d != null && d.isNotEmpty) {
+                  final dir = d;
+                  setState(() => _dir = dir);
+                }
               },
               child: InputDecorator(
                 decoration: InputDecoration(
@@ -102,15 +115,30 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
-              child: SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(value: 'system', label: Text(l10n.languageSystem)),
-                  ButtonSegment(value: 'zh', label: Text(l10n.languageChinese)),
-                  ButtonSegment(value: 'en', label: Text(l10n.languageEnglish)),
-                ],
-                selected: {widget.state.localeCode},
-                onSelectionChanged: (s) => widget.state.setLocale(s.first),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: 'system',
+                      label: Text(l10n.languageSystem),
+                    ),
+                    ButtonSegment(
+                      value: 'zh',
+                      label: Text(l10n.languageChinese),
+                    ),
+                    ButtonSegment(
+                      value: 'en',
+                      label: Text(l10n.languageEnglish),
+                    ),
+                  ],
+                  selected: {widget.state.localeCode},
+                  onSelectionChanged: (s) {
+                    widget.state.setLocale(s.first);
+                    setState(() {});
+                  },
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -128,7 +156,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 const SizedBox(width: 12),
                 Text(l10n.parallelConnections),
                 const Spacer(),
-                Text(_connections.round().toString(), style: theme.textTheme.titleMedium),
+                Text(
+                  _connections.round().toString(),
+                  style: theme.textTheme.titleMedium,
+                ),
               ],
             ),
             Slider(

@@ -32,32 +32,38 @@ Future<void> main() async {
 
   // Seed "remembered peers" so the two cores find each other over loopback
   // deterministically (independent of any local-network privacy prompts).
-  File('$dirA/peers.json').writeAsStringSync(jsonEncode([
-    {
-      'id': 'sender-unknown',
-      'name': 'sender',
-      'platform': 'linux',
-      'tcp_port': 53321,
-      'discovery_port': 53318,
-      'addresses': ['127.0.0.1'],
-    }
-  ]));
-  File('$dirB/peers.json').writeAsStringSync(jsonEncode([
-    {
-      'id': 'receiver-unknown',
-      'name': 'receiver',
-      'platform': 'linux',
-      'tcp_port': 53322,
-      'discovery_port': 53320,
-      'addresses': ['127.0.0.1'],
-    }
-  ]));
-
-  final proc = await Process.start(
-    'dart',
-    ['run', 'tool/e2e_worker.dart', dirA, '53322', '53320'],
-    workingDirectory: root,
+  File('$dirA/peers.json').writeAsStringSync(
+    jsonEncode([
+      {
+        'id': 'sender-unknown',
+        'name': 'sender',
+        'platform': 'linux',
+        'tcp_port': 53321,
+        'discovery_port': 53318,
+        'addresses': ['127.0.0.1'],
+      },
+    ]),
   );
+  File('$dirB/peers.json').writeAsStringSync(
+    jsonEncode([
+      {
+        'id': 'receiver-unknown',
+        'name': 'receiver',
+        'platform': 'linux',
+        'tcp_port': 53322,
+        'discovery_port': 53320,
+        'addresses': ['127.0.0.1'],
+      },
+    ]),
+  );
+
+  final proc = await Process.start('dart', [
+    'run',
+    'tool/e2e_worker.dart',
+    dirA,
+    '53322',
+    '53320',
+  ], workingDirectory: root);
   proc.stdout.transform(utf8.decoder).listen((s) => stdout.write('[recv] $s'));
   proc.stderr.transform(utf8.decoder).listen((s) => stderr.write('[recv!] $s'));
 
@@ -78,19 +84,27 @@ Future<void> main() async {
   stdout.writeln('receiver id=$recvId');
 
   final core = ShuttleCore.load();
+  final textEvents = <Map<String, dynamic>>[];
   core.events.listen((e) {
+    if (e['type'] == 'text') {
+      textEvents.add(Map<String, dynamic>.from(e['text'] as Map));
+    }
     if (e['type'] == 'peers') return;
-    stdout.writeln('[sender event] ${e['type']}: '
-        '${e['message'] ?? (e['transfer'] is Map ? e['transfer']['status'] : '')}');
+    stdout.writeln(
+      '[sender event] ${e['type']}: '
+      '${e['message'] ?? (e['transfer'] is Map ? e['transfer']['status'] : '')}',
+    );
   });
-  core.start(CoreConfig(
-    deviceName: 'E2E-Sender',
-    downloadDir: dirB,
-    tcpPort: 53321,
-    discoveryPort: 53318,
-    dataDir: dirB,
-    platform: 'linux',
-  ));
+  core.start(
+    CoreConfig(
+      deviceName: 'E2E-Sender',
+      downloadDir: dirB,
+      tcpPort: 53321,
+      discoveryPort: 53318,
+      dataDir: dirB,
+      platform: 'linux',
+    ),
+  );
 
   PeerInfo? peer;
   for (var i = 0; i < 40; i++) {
@@ -106,7 +120,9 @@ Future<void> main() async {
     proc.kill(ProcessSignal.sigkill);
     exit(1);
   }
-  stdout.writeln('discovered: ${peer.name} @ ${peer.addresses} :${peer.tcpPort}');
+  stdout.writeln(
+    'discovered: ${peer.name} @ ${peer.addresses} :${peer.tcpPort}',
+  );
 
   // 10 MB payload => 3 chunks of 4 MiB, transferred in parallel.
   final payload = File('$dirB/payload.bin');
@@ -176,8 +192,9 @@ Future<void> main() async {
 
   final mbps = (size / (1024 * 1024)) / (elapsed.inMilliseconds / 1000);
   stdout.writeln(
-      'E2E: ${(size / 1024 / 1024).toStringAsFixed(0)} MB verified in '
-      '${elapsed.inMilliseconds} ms (${mbps.toStringAsFixed(1)} MB/s)');
+    'E2E: ${(size / 1024 / 1024).toStringAsFixed(0)} MB verified in '
+    '${elapsed.inMilliseconds} ms (${mbps.toStringAsFixed(1)} MB/s)',
+  );
 
   // ---- scenario 2: a folder with nested files ----
   final folder = Directory('$dirB/sample')..createSync(recursive: true);
@@ -207,7 +224,8 @@ Future<void> main() async {
   stdout.writeln('E2E PASS: file + folder transfers verified');
 
   // ---- scenario 3: text / clipboard message ----
-  final payloadText = 'hello shuttle 齐达\n${DateTime.now().toIso8601String()}\n中文测试';
+  final payloadText =
+      'hello shuttle 齐达\n${DateTime.now().toIso8601String()}\n中文测试';
   final textId = core.sendText(peer.id, payloadText);
   if (textId == null) {
     stdout.writeln('E2E FAIL: text send rejected');
@@ -217,7 +235,8 @@ Future<void> main() async {
   final receivedText = File('$dirA/received_text.txt');
   var textOk = false;
   for (var i = 0; i < 40; i++) {
-    if (receivedText.existsSync() && receivedText.readAsStringSync() == payloadText) {
+    if (receivedText.existsSync() &&
+        receivedText.readAsStringSync() == payloadText) {
       textOk = true;
       break;
     }
@@ -231,6 +250,80 @@ Future<void> main() async {
   }
 
   stdout.writeln('E2E PASS: file + folder + text transfers verified');
+
+  // ---- scenario 4: duplicate basenames + zero-byte file ----
+  final d1 = Directory('$dirB/one')..createSync(recursive: true);
+  final d2 = Directory('$dirB/two')..createSync(recursive: true);
+  final f1 = File('${d1.path}/dup.txt')..writeAsStringSync('first copy');
+  final f2 = File('${d2.path}/dup.txt')..writeAsStringSync('second copy');
+  final empty = File('$dirB/empty.bin')..writeAsBytesSync(const []);
+  final dupId = core.send(peer.id, [f1.path, f2.path, empty.path]);
+  if (dupId == null || !await _waitDone(core, dupId)) {
+    stdout.writeln('E2E FAIL: duplicate/empty transfer failed');
+    _dumpReceiverLog(dirA);
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final out1 = File('$dirA/dl/dup.txt');
+  final out2 = File('$dirA/dl/dup (2).txt');
+  final outEmpty = File('$dirA/dl/empty.bin');
+  if (!out1.existsSync() ||
+      out1.readAsStringSync() != 'first copy' ||
+      !out2.existsSync() ||
+      out2.readAsStringSync() != 'second copy' ||
+      !outEmpty.existsSync() ||
+      outEmpty.lengthSync() != 0) {
+    stdout.writeln('E2E FAIL: duplicate names or empty file not handled');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+
+  // ---- scenario 5: early errors are reported as events, not dropped ----
+  final badTextId = core.sendText('missing-peer-id', 'boom');
+  if (badTextId == null) {
+    stdout.writeln('E2E FAIL: text send rejected synchronously');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  var badTextSeen = false;
+  for (var i = 0; i < 40; i++) {
+    final hit = textEvents.where((t) => t['id'] == badTextId);
+    if (hit.isNotEmpty) {
+      badTextSeen =
+          hit.first['status'] == 'error' &&
+          (hit.first['error']?.toString().contains('device not found') ??
+              false);
+      break;
+    }
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+  if (!badTextSeen) {
+    stdout.writeln('E2E FAIL: missing-peer text error event not received');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final badFileId = core.send('missing-peer-id', [payload.path]);
+  if (badFileId == null) {
+    stdout.writeln('E2E FAIL: file send rejected synchronously');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  var badFileSeen = false;
+  for (var i = 0; i < 40; i++) {
+    final hit = core.getTransfers().where((t) => t.id == badFileId);
+    if (hit.isNotEmpty && hit.first.status == 'error') {
+      badFileSeen = true;
+      break;
+    }
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+  if (!badFileSeen) {
+    stdout.writeln('E2E FAIL: missing-peer file error transfer not recorded');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+
+  stdout.writeln('E2E PASS: edge cases verified');
   proc.kill(ProcessSignal.sigkill);
   exit(0);
 }

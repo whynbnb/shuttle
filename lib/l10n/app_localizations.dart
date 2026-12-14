@@ -248,6 +248,12 @@ abstract class AppLocalizations {
   /// **'Transfer failed'**
   String get transferFailed;
 
+  /// No description provided for @cancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get cancelled;
+
   /// No description provided for @sentTo.
   ///
   /// In en, this message translates to:
@@ -403,6 +409,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clipboard is empty'**
   String get clipboardEmpty;
+
+  /// No description provided for @textTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Text is too large (max 1 MB)'**
+  String get textTooLarge;
 
   /// No description provided for @noTexts.
   ///

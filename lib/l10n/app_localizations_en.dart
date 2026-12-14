@@ -92,6 +92,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transferFailed => 'Transfer failed';
 
   @override
+  String get cancelled => 'Cancelled';
+
+  @override
   String sentTo(String name) {
     return 'To $name';
   }
@@ -186,6 +189,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clipboardEmpty => 'Clipboard is empty';
+
+  @override
+  String get textTooLarge => 'Text is too large (max 1 MB)';
 
   @override
   String get noTexts => 'No text yet';
