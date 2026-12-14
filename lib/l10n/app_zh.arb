@@ -103,5 +103,10 @@
   "clearHistory": "清空传输记录",
   "retry": "重试",
   "transferInterrupted": "传输已中断",
-  "openFile": "打开文件"
+  "openFile": "打开文件",
+
+  "trustDevice": "信任此设备",
+  "trustDeviceHint": "以后自动接收来自该设备的文件",
+  "trustedDevices": "可信设备",
+  "noTrustedDevices": "暂无受信任的设备"
 }

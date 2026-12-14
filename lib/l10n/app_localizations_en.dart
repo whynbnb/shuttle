@@ -332,4 +332,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openFile => 'Open file';
+
+  @override
+  String get trustDevice => 'Trust this device';
+
+  @override
+  String get trustDeviceHint =>
+      'Automatically accept future files from this device';
+
+  @override
+  String get trustedDevices => 'Trusted devices';
+
+  @override
+  String get noTrustedDevices => 'No trusted devices yet';
 }

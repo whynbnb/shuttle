@@ -69,6 +69,9 @@ class AppState extends ChangeNotifier {
   Timer? _roomPersistTimer;
   Timer? _transferPersistTimer;
   final Map<String, List<String>> _transferSources = {};
+
+  /// Trusted peer device IDs mapped to their last known display name.
+  final Map<String, String> trustedDevices = {};
   final Set<String> _unreadRoomKeys = {};
   final Set<String> _deletedRoomKeys = {};
   String? _visibleRoom;
@@ -193,6 +196,7 @@ class AppState extends ChangeNotifier {
         platform: _platformId(),
       );
       _localeCode = prefs.getString('locale') ?? 'system';
+      _loadTrustedDevices(prefs.getString('trustedDevices'));
       final savedRoom = prefs.getString('room')?.trim();
       room = (savedRoom != null && savedRoom.isNotEmpty)
           ? savedRoom
@@ -244,7 +248,50 @@ class AppState extends ChangeNotifier {
     platform: _platformId(),
     room: room,
     scanMode: scanMode,
+    trustedDevices: trustedDevices.keys.toList(),
   );
+
+  void _loadTrustedDevices(String? raw) {
+    trustedDevices.clear();
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final e in decoded.entries) {
+          final id = e.key.toString().trim();
+          if (id.isEmpty) continue;
+          trustedDevices[id] = e.value?.toString() ?? '';
+        }
+      } else if (decoded is List) {
+        for (final id in decoded) {
+          final s = id.toString().trim();
+          if (s.isNotEmpty) trustedDevices[s] = '';
+        }
+      }
+    } catch (_) {
+      // Ignore a corrupt trusted-device list.
+    }
+  }
+
+  Future<void> _persistTrustedDevices() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('trustedDevices', jsonEncode(trustedDevices));
+    _core?.setConfig(_buildConfig());
+  }
+
+  bool isTrustedDevice(String id) => trustedDevices.containsKey(id);
+
+  Future<void> setTrustedDevice(String id, String name, bool trusted) async {
+    final pid = id.trim();
+    if (pid.isEmpty) return;
+    if (trusted) {
+      trustedDevices[pid] = name.trim();
+    } else {
+      trustedDevices.remove(pid);
+    }
+    await _persistTrustedDevices();
+    notifyListeners();
+  }
 
   String _platformId() {
     if (Platform.isMacOS) return 'macos';
@@ -829,11 +876,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void respondIncoming(String transferId, bool accept) {
+  void respondIncoming(
+    String transferId,
+    bool accept, {
+    bool trustDevice = false,
+  }) {
     final idx = _incomingQueue.indexWhere((r) => r.transferId == transferId);
     if (idx < 0) return;
-    _incomingQueue.removeAt(idx);
+    final req = _incomingQueue.removeAt(idx);
     _core?.respond(transferId, accept);
+    if (accept && trustDevice && req.from.id.trim().isNotEmpty) {
+      trustedDevices[req.from.id.trim()] = req.from.name;
+      _persistTrustedDevices();
+    }
     notifyListeners();
   }
 

@@ -53,6 +53,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _showIncoming(IncomingRequest req) async {
     final state = context.read<AppState>();
+    var trustDevice = false;
     final accepted = await showDialog<bool>(
       context: context,
       // Dismissing the prompt (tap outside / Esc) counts as declining, so it
@@ -61,65 +62,80 @@ class _HomePageState extends State<HomePage> {
       builder: (ctx) {
         final theme = Theme.of(ctx);
         final l10n = AppLocalizations.of(ctx);
-        return AlertDialog(
-          title: Text(l10n.incomingTitle(req.from.name)),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.incomingSummary(
-                    req.files.length,
-                    formatBytes(req.totalBytes),
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(l10n.incomingTitle(req.from.name)),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.incomingSummary(
+                      req.files.length,
+                      formatBytes(req.totalBytes),
+                    ),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: req.files.length,
+                      itemBuilder: (_, i) {
+                        final f = req.files[i];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(
+                            Icons.insert_drive_file_outlined,
+                            size: 20,
+                          ),
+                          title: Text(
+                            f.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Text(formatBytes(f.size)),
+                        );
+                      },
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: req.files.length,
-                    itemBuilder: (_, i) {
-                      final f = req.files[i];
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(
-                          Icons.insert_drive_file_outlined,
-                          size: 20,
-                        ),
-                        title: Text(
-                          f.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Text(formatBytes(f.size)),
-                      );
-                    },
+                  const SizedBox(height: 4),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: trustDevice,
+                    onChanged: (v) =>
+                        setDialogState(() => trustDevice = v ?? false),
+                    title: Text(l10n.trustDevice),
+                    subtitle: Text(l10n.trustDeviceHint),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.decline),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.accept),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.decline),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.accept),
-            ),
-          ],
         );
       },
     );
-    state.respondIncoming(req.transferId, accepted ?? false);
+    state.respondIncoming(
+      req.transferId,
+      accepted ?? false,
+      trustDevice: trustDevice,
+    );
   }
 
   @override

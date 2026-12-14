@@ -595,6 +595,7 @@ mod tests {
                 platform: "linux".into(),
                 room: "shuttle".into(),
                 scan_mode: "medium".into(),
+                trusted_devices: Vec::new(),
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),

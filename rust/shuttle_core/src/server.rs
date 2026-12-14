@@ -368,7 +368,11 @@ async fn handle_control(
 
     // Approval happens *before* touching the filesystem: declining must not
     // create directories or sparse files on disk.
-    if !cfg.auto_accept {
+    let trusted = cfg
+        .trusted_devices
+        .iter()
+        .any(|id| id == &hello.device_id);
+    if !cfg.auto_accept && !trusted {
         let approved = ask_user(&state, &manifest, &hello, &peer_ip, &dest_root, &mut r).await;
         if !approved {
             let _ = write_json(
@@ -1325,6 +1329,7 @@ mod tests {
                 platform: "linux".into(),
                 room: "shuttle".into(),
                 scan_mode: "medium".into(),
+                trusted_devices: Vec::new(),
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
             manual_peers: std::sync::Mutex::new(Vec::new()),

@@ -191,6 +191,7 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
         cfg.room = protocol::default_room();
     }
     cfg.scan_mode = state::normalize_scan_mode_for_platform(&cfg.scan_mode, &cfg.platform);
+    cfg.trusted_devices = state::normalize_trusted_devices(&cfg.trusted_devices);
     cfg.max_connections = cfg.max_connections.clamp(1, 64);
 
     // Support hot restart / repeated start calls cleanly: stop the previous
@@ -650,6 +651,7 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
         new_cfg.platform.clone()
     };
     let scan_mode = state::normalize_scan_mode_for_platform(&new_cfg.scan_mode, &platform);
+    let trusted_devices = state::normalize_trusted_devices(&new_cfg.trusted_devices);
     let mut scan_mode_changed = false;
     rt().block_on(async {
         {
@@ -661,6 +663,7 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
             cfg.max_connections = new_cfg.max_connections.clamp(1, 64);
             cfg.room = room;
             cfg.scan_mode = scan_mode;
+            cfg.trusted_devices = trusted_devices;
             // tcp_port / discovery_port stay bound to the sockets opened at
             // startup, so changing them here would desynchronize listeners.
         }

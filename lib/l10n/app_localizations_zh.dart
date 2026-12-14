@@ -324,4 +324,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get openFile => '打开文件';
+
+  @override
+  String get trustDevice => '信任此设备';
+
+  @override
+  String get trustDeviceHint => '以后自动接收来自该设备的文件';
+
+  @override
+  String get trustedDevices => '可信设备';
+
+  @override
+  String get noTrustedDevices => '暂无受信任的设备';
 }

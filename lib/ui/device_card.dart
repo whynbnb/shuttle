@@ -66,6 +66,18 @@ class DeviceCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (state.isTrustedDevice(peer.id))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Tooltip(
+                      message: l10n.trustedDevices,
+                      child: Icon(
+                        Icons.verified_user_outlined,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
                 Icon(
                   online ? Icons.circle : Icons.circle_outlined,
                   size: 10,

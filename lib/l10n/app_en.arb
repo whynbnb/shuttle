@@ -140,5 +140,10 @@
   "clearHistory": "Clear transfer history",
   "retry": "Retry",
   "transferInterrupted": "Transfer interrupted",
-  "openFile": "Open file"
+  "openFile": "Open file",
+
+  "trustDevice": "Trust this device",
+  "trustDeviceHint": "Automatically accept future files from this device",
+  "trustedDevices": "Trusted devices",
+  "noTrustedDevices": "No trusted devices yet"
 }

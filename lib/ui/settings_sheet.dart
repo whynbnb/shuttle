@@ -220,6 +220,41 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               subtitle: Text(l10n.autoAcceptSubtitle),
             ),
             const SizedBox(height: 8),
+            Text(l10n.trustedDevices, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            if (widget.state.trustedDevices.isEmpty)
+              Text(
+                l10n.noTrustedDevices,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final entry in widget.state.trustedDevices.entries)
+                    InputChip(
+                      avatar: const Icon(
+                        Icons.verified_user_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        entry.value.trim().isEmpty ? entry.key : entry.value,
+                      ),
+                      onDeleted: () async {
+                        await widget.state.setTrustedDevice(
+                          entry.key,
+                          entry.value,
+                          false,
+                        );
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                ],
+              ),
+            const SizedBox(height: 16),
             Row(
               children: [
                 const Icon(Icons.hub_outlined, size: 20),

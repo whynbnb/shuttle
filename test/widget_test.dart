@@ -181,6 +181,18 @@ void main() {
     expect(restored.files.single.done, 50);
   });
 
+  test('CoreConfig includes trusted devices', () {
+    final cfg = CoreConfig(
+      deviceName: 'Laptop',
+      downloadDir: '/tmp',
+      dataDir: '/tmp/data',
+      platform: 'macos',
+      trustedDevices: const ['peer-1', 'peer-2'],
+    );
+    final json = cfg.toJson();
+    expect(json['trusted_devices'], ['peer-1', 'peer-2']);
+  });
+
   test('PeerInfo parses core JSON', () {
     final p = PeerInfo.fromJson({
       'id': 'abc',

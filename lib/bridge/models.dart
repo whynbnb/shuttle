@@ -309,6 +309,7 @@ class CoreConfig {
   final String platform;
   final String room;
   final String scanMode;
+  final List<String> trustedDevices;
 
   CoreConfig({
     required this.deviceName,
@@ -321,6 +322,7 @@ class CoreConfig {
     required this.platform,
     this.room = 'shuttle',
     this.scanMode = 'medium',
+    this.trustedDevices = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -334,6 +336,7 @@ class CoreConfig {
     'platform': platform,
     'room': room,
     'scan_mode': scanMode,
+    'trusted_devices': trustedDevices,
   };
 }
 

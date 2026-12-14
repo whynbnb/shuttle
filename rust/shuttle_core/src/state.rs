@@ -53,6 +53,23 @@ pub fn normalize_scan_mode(raw: &str) -> String {
     normalize_scan_mode_for_platform(raw, "")
 }
 
+pub fn normalize_trusted_devices(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for id in raw {
+        let id = id.trim();
+        if id.is_empty() || id.len() > 128 {
+            continue;
+        }
+        if !out.iter().any(|x: &String| x == id) {
+            out.push(id.to_string());
+        }
+        if out.len() >= 256 {
+            break;
+        }
+    }
+    out
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -93,6 +110,10 @@ pub struct Config {
     pub room: String,
     #[serde(default)]
     pub scan_mode: String,
+    /// Device IDs allowed to skip the incoming-transfer prompt even when
+    /// `auto_accept` is false.
+    #[serde(default)]
+    pub trusted_devices: Vec<String>,
 }
 
 impl Default for Config {
@@ -118,6 +139,7 @@ impl Default for Config {
             platform,
             room: crate::protocol::default_room(),
             scan_mode,
+            trusted_devices: Vec::new(),
         }
     }
 }
@@ -834,6 +856,19 @@ mod tests {
         let next = vec!["192.168.2.10".to_string(), "10.0.0.10".to_string()];
         let merged = merge_peer_addresses(&merged, "192.168.2.10", &next);
         assert_eq!(merged, next);
+    }
+
+    #[test]
+    fn trusted_devices_are_normalized_and_bounded() {
+        let raw = vec![
+            " peer-1 ".to_string(),
+            "".to_string(),
+            "peer-1".to_string(),
+            "x".repeat(200),
+            "peer-2".to_string(),
+        ];
+        let clean = normalize_trusted_devices(&raw);
+        assert_eq!(clean, vec!["peer-1".to_string(), "peer-2".to_string()]);
     }
 
     #[test]

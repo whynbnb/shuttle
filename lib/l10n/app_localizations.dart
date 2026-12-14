@@ -661,6 +661,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open file'**
   String get openFile;
+
+  /// No description provided for @trustDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Trust this device'**
+  String get trustDevice;
+
+  /// No description provided for @trustDeviceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically accept future files from this device'**
+  String get trustDeviceHint;
+
+  /// No description provided for @trustedDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted devices'**
+  String get trustedDevices;
+
+  /// No description provided for @noTrustedDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No trusted devices yet'**
+  String get noTrustedDevices;
 }
 
 class _AppLocalizationsDelegate
