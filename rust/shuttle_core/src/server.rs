@@ -1317,6 +1317,7 @@ mod tests {
                 scan_mode: "medium".into(),
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
+            manual_peers: std::sync::Mutex::new(Vec::new()),
             peers: RwLock::new(HashMap::new()),
             transfers: RwLock::new(HashMap::new()),
             progress: RwLock::new(HashMap::new()),

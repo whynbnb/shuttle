@@ -276,6 +276,69 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+Future<void> _showAddDeviceDialog(BuildContext context, AppState state) async {
+  final l10n = AppLocalizations.of(context);
+  final controller = TextEditingController();
+  final input = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(l10n.addDevice),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: l10n.addDevice,
+                hintText: l10n.addDeviceHint,
+                prefixIcon: const Icon(Icons.lan_outlined),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              l10n.addDeviceHelp,
+              style: Theme.of(ctx).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, controller.text),
+          child: Text(l10n.add),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (input == null || input.trim().isEmpty) return;
+  final res = state.addPeer(input.trim());
+  if (!context.mounted) return;
+  final ok = res['ok'] == true;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        ok
+            ? l10n.addDeviceRequested(
+                res['address']?.toString() ?? input.trim(),
+              )
+            : l10n.addDeviceInvalid,
+      ),
+    ),
+  );
+}
+
 String _chatRoomTooltip(BuildContext context, AppState state) {
   final l10n = AppLocalizations.of(context);
   final total = l10n.roomTotalCount(state.roomMessageCount);
@@ -548,11 +611,22 @@ class _DevicesSection extends StatelessWidget {
         _SectionHeader(
           title: l10n.nearbyDevices,
           count: peers.length,
-          trailing: IconButton(
-            tooltip: l10n.scanNow,
-            onPressed: state.scanNow,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.refresh, size: 20),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: l10n.addDevice,
+                onPressed: () => _showAddDeviceDialog(context, state),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.add_link, size: 20),
+              ),
+              IconButton(
+                tooltip: l10n.scanNow,
+                onPressed: state.scanNow,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.refresh, size: 20),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),

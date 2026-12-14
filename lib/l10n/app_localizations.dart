@@ -601,6 +601,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Send text to {name}'**
   String sendTextTitle(String name);
+
+  /// No description provided for @addDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Add device manually'**
+  String get addDevice;
+
+  /// No description provided for @addDeviceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'IP address, e.g. 192.168.1.5 or 192.168.1.5:53318'**
+  String get addDeviceHint;
+
+  /// No description provided for @addDeviceHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'For routed/VPN peers that broadcast discovery cannot reach. Default port is 53318.'**
+  String get addDeviceHelp;
+
+  /// No description provided for @addDeviceRequested.
+  ///
+  /// In en, this message translates to:
+  /// **'Probing {address}'**
+  String addDeviceRequested(String address);
+
+  /// No description provided for @addDeviceInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid address'**
+  String get addDeviceInvalid;
+
+  /// No description provided for @add.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get add;
 }
 
 class _AppLocalizationsDelegate

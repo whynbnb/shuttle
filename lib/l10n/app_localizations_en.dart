@@ -298,4 +298,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String sendTextTitle(String name) {
     return 'Send text to $name';
   }
+
+  @override
+  String get addDevice => 'Add device manually';
+
+  @override
+  String get addDeviceHint =>
+      'IP address, e.g. 192.168.1.5 or 192.168.1.5:53318';
+
+  @override
+  String get addDeviceHelp =>
+      'For routed/VPN peers that broadcast discovery cannot reach. Default port is 53318.';
+
+  @override
+  String addDeviceRequested(String address) {
+    return 'Probing $address';
+  }
+
+  @override
+  String get addDeviceInvalid => 'Invalid address';
+
+  @override
+  String get add => 'Add';
 }

@@ -292,4 +292,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String sendTextTitle(String name) {
     return '发送文本给 $name';
   }
+
+  @override
+  String get addDevice => '手动添加设备';
+
+  @override
+  String get addDeviceHint => 'IP 地址，例如 192.168.1.5 或 192.168.1.5:53318';
+
+  @override
+  String get addDeviceHelp => '用于跨网段、VPN 等无法通过广播发现的设备；不填端口默认使用 53318。';
+
+  @override
+  String addDeviceRequested(String address) {
+    return '已向 $address 发送探测';
+  }
+
+  @override
+  String get addDeviceInvalid => '地址无效';
+
+  @override
+  String get add => '添加';
 }

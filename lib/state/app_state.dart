@@ -636,6 +636,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Add a manually entered IP / IP:port as a unicast discovery target.
+  /// Returns the native result map (`{"ok": true}` or `{"ok": false, "error": ...}`).
+  Map<String, dynamic> addPeer(String address) {
+    final res =
+        _core?.addPeer(address) ??
+        <String, dynamic>{'ok': false, 'error': 'core not started'};
+    if (res['ok'] == true) {
+      scanning = true;
+      scanTimedOut = false;
+      notifyListeners();
+    }
+    return res;
+  }
+
   void sendText(String targetId, String text) {
     if (text.trim().isEmpty) return;
     final id = _core?.sendText(targetId, text);

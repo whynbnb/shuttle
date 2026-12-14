@@ -83,6 +83,9 @@ class ShuttleCore {
       .lookupFunction<_StrArgC, _StrArgDart>('shuttle_set_config');
   late final _NoArgIntDart _scanNow = _lib
       .lookupFunction<_NoArgIntC, _NoArgIntDart>('shuttle_scan_now');
+  late final _SendDart _addPeer = _lib.lookupFunction<_SendC, _SendDart>(
+    'shuttle_add_peer',
+  );
   late final _FreeDart _free = _lib.lookupFunction<_FreeC, _FreeDart>(
     'shuttle_string_free',
   );
@@ -292,6 +295,14 @@ class ShuttleCore {
   }
 
   bool scanNow() => _scanNow() == 0;
+
+  Map<String, dynamic> addPeer(String address) {
+    final payload = jsonEncode({'address': address});
+    final p = payload.toNativeUtf8();
+    final res = _addPeer(p);
+    malloc.free(p);
+    return _takeJson(res) ?? {'ok': false, 'error': 'native add peer failed'};
+  }
 
   void setConfig(CoreConfig config) {
     final p = jsonEncode(config.toJson()).toNativeUtf8();

@@ -364,7 +364,15 @@ async fn announcer(
         // address) on its own discovery port, so peers using custom ports,
         // routed/VPN subnets, or a second instance on the same host still link
         // up even when broadcast/multicast cannot cross the topology.
-        for addr in &known_addrs {
+        let mut probe_addrs = known_addrs.clone();
+        for manual in state::manual_peers_snapshot(&state) {
+            if let Some(addr) = net::peer_socket_addr(&manual.address, manual.discovery_port) {
+                if !probe_addrs.contains(&addr) {
+                    probe_addrs.push(addr);
+                }
+            }
+        }
+        for addr in &probe_addrs {
             match addr {
                 SocketAddr::V4(_) => {
                     let _ = v4.send_to(&pkt, *addr).await;
@@ -589,6 +597,7 @@ mod tests {
                 scan_mode: "medium".into(),
             }),
             outbox: std::sync::Mutex::new(Vec::new()),
+            manual_peers: std::sync::Mutex::new(Vec::new()),
             peers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             transfers: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             progress: tokio::sync::RwLock::new(std::collections::HashMap::new()),

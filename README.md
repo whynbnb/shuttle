@@ -40,6 +40,10 @@ The goal is to fix the two things that hurt LocalSend in practice:
   startup (each address on its *own* discovery port), including IPv6 and every
   multi-IP address, so routed/VPN subnets and relaunches reconnect without
   relying on broadcast.
+* **Manual peer address:** the home page `+` action accepts an IP or
+  `IP:discovery_port` (including IPv6) and persists it to `manual_peers.json`;
+  that address is unicast-probed on every scan. Useful when VLAN/VPN isolation
+  blocks multicast/broadcast and the peers have never met before.
 * **Scan modes + timeout + manual rescan:** selectable in settings:
   * **Always:** keep scanning at 1 Hz continuously;
   * **Fast (desktop default):** 1 Hz for the first 60 s, then every 5 s;

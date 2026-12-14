@@ -525,6 +525,51 @@ pub extern "C" fn shuttle_delete_room_message(payload_json: *const c_char) -> *m
     to_c_string(serde_json::json!({ "ok": true }).to_string())
 }
 
+/// Manually add a peer address (IP or IP:port) to probe over unicast.
+/// `payload_json` = `{"address":"192.168.1.5"}` or `{"address":"192.168.1.5:53318"}`.
+/// Returns `{"ok":true,"address":"...","port":53318}` or `{"ok":false,"error":"..."}`.
+#[no_mangle]
+pub extern "C" fn shuttle_add_peer(payload_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload_json) };
+    #[derive(serde::Deserialize)]
+    struct Req {
+        address: String,
+        #[serde(default)]
+        port: Option<u16>,
+    }
+    let req: Req = match serde_json::from_str(&json) {
+        Ok(r) => r,
+        Err(e) => {
+            return to_c_string(
+                serde_json::json!({ "ok": false, "error": format!("bad request: {}", e) }).to_string(),
+            )
+        }
+    };
+    let Some(state) = state::state() else {
+        return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
+    };
+    let default_port = req
+        .port
+        .filter(|p| *p != 0)
+        .unwrap_or(state::DISCOVERY_PORT);
+    let Some((host, port)) = net::parse_host_port(&req.address, default_port) else {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "invalid address or port" }).to_string(),
+        );
+    };
+    state::add_manual_peer(
+        &state,
+        state::ManualPeer {
+            address: host.clone(),
+            discovery_port: port,
+        },
+    );
+    state.scan_notify.notify_one();
+    to_c_string(
+        serde_json::json!({ "ok": true, "address": host, "port": port }).to_string(),
+    )
+}
+
 #[no_mangle]
 pub extern "C" fn shuttle_cancel(transfer_id: *const c_char) -> i32 {
     let id = unsafe { cstr_to_string(transfer_id) };

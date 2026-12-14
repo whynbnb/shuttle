@@ -127,6 +127,15 @@ impl Config {
     }
 }
 
+/// A manually entered peer endpoint persisted so routed/VPN peers that cannot
+/// be discovered by broadcast are probed on every scan.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManualPeer {
+    pub address: String,
+    #[serde(default = "crate::protocol::default_discovery_port")]
+    pub discovery_port: u16,
+}
+
 #[derive(Clone, Debug)]
 pub struct Peer {
     pub endpoint: Endpoint,
@@ -296,6 +305,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub config: RwLock<Config>,
     pub outbox: std::sync::Mutex<Vec<OutboxJob>>,
+    pub manual_peers: std::sync::Mutex<Vec<ManualPeer>>,
     pub peers: RwLock<HashMap<String, Peer>>,
     pub transfers: RwLock<HashMap<String, TransferInfo>>,
     pub progress: RwLock<HashMap<String, Arc<TransferProgress>>>,
@@ -378,16 +388,74 @@ pub fn outbox_jobs(state: &Arc<AppState>) -> Vec<OutboxJob> {
         .unwrap_or_default()
 }
 
+fn manual_peers_path(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("manual_peers.json")
+}
+
+fn load_manual_peers(data_dir: &std::path::Path) -> Vec<ManualPeer> {
+    std::fs::read_to_string(manual_peers_path(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<ManualPeer>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn persist_manual_peers(data_dir: &std::path::Path, list: &[ManualPeer]) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let tmp = data_dir.join("manual_peers.json.tmp");
+    if let Ok(s) = serde_json::to_string(list) {
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(&tmp, manual_peers_path(data_dir));
+        }
+    }
+}
+
+pub fn manual_peers_snapshot(state: &Arc<AppState>) -> Vec<ManualPeer> {
+    state
+        .manual_peers
+        .lock()
+        .map(|list| list.clone())
+        .unwrap_or_default()
+}
+
+/// Persist and start probing a manually added peer. Returns true when the
+/// entry was newly added (duplicates are still re-triggered by the caller).
+pub fn add_manual_peer(state: &Arc<AppState>, peer: ManualPeer) -> bool {
+    let address = peer.address.trim().to_string();
+    if address.is_empty() || peer.discovery_port == 0 {
+        return false;
+    }
+    let peer = ManualPeer {
+        address,
+        discovery_port: peer.discovery_port,
+    };
+    let mut list = match state.manual_peers.lock() {
+        Ok(l) => l,
+        Err(_) => return false,
+    };
+    if list.iter().any(|m| m == &peer) {
+        return false;
+    }
+    list.push(peer);
+    if list.len() > 64 {
+        let drop_n = list.len() - 64;
+        list.drain(0..drop_n);
+    }
+    persist_manual_peers(&state.data_dir, &list);
+    true
+}
+
 pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>) {
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
     let data_dir = cfg.data_path();
     let device_id = load_or_create_identity(&data_dir);
     let outbox = load_outbox(&data_dir);
+    let manual_peers = load_manual_peers(&data_dir);
     let state = Arc::new(AppState {
         device_id,
         data_dir,
         config: RwLock::new(cfg),
         outbox: std::sync::Mutex::new(outbox),
+        manual_peers: std::sync::Mutex::new(manual_peers),
         peers: RwLock::new(HashMap::new()),
         transfers: RwLock::new(HashMap::new()),
         progress: RwLock::new(HashMap::new()),
@@ -711,6 +779,24 @@ mod tests {
         let next = vec!["192.168.2.10".to_string(), "10.0.0.10".to_string()];
         let merged = merge_peer_addresses(&merged, "192.168.2.10", &next);
         assert_eq!(merged, next);
+    }
+
+    #[test]
+    fn manual_peers_persist_across_reloads() {
+        let dir = std::env::temp_dir().join(format!("shuttle_manual_test_{}", new_id()));
+        let peers = vec![
+            ManualPeer {
+                address: "192.168.1.50".into(),
+                discovery_port: 53318,
+            },
+            ManualPeer {
+                address: "fe80::1%en0".into(),
+                discovery_port: 54444,
+            },
+        ];
+        persist_manual_peers(&dir, &peers);
+        assert_eq!(load_manual_peers(&dir), peers);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

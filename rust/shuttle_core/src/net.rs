@@ -254,6 +254,45 @@ pub fn peer_socket_addr(raw: &str, port: u16) -> Option<SocketAddr> {
     }
 }
 
+/// Parse a manually entered `host` or `host:port` / `[ipv6]:port` string.
+/// Host must be an IP literal (optionally scoped IPv6); the default discovery
+/// port is used when no port is supplied.
+pub fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u16)> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = &rest[..end];
+        let tail = &rest[end + 1..];
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            let p = tail.strip_prefix(':')?;
+            p.parse::<u16>().ok()?
+        };
+        (host.to_string(), port)
+    } else if s.matches(':').count() == 1 {
+        let (h, p) = s.split_once(':')?;
+        if let Ok(parsed) = p.parse::<u16>() {
+            (h.to_string(), parsed)
+        } else {
+            (s.to_string(), default_port)
+        }
+    } else {
+        // Unbracketed IPv6 (including %scope) without a port.
+        (s.to_string(), default_port)
+    };
+    let host = host.trim().to_string();
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    // Validate as a connectable/usable peer address.
+    peer_socket_addr(&host, port)?;
+    Some((host, port))
+}
+
 /// Trim a device name and drop loopback placeholders (Android's `gethostname`
 /// often returns "localhost"). Returns an empty string when unusable so
 /// callers can pick their own fallback.
@@ -620,6 +659,27 @@ mod tests {
             5,
         )));
         assert_eq!(scoped, "fe80::1%5");
+
+        assert_eq!(
+            parse_host_port("192.168.1.5", 53318),
+            Some(("192.168.1.5".into(), 53318))
+        );
+        assert_eq!(
+            parse_host_port(" 192.168.1.5:12345 ", 53318),
+            Some(("192.168.1.5".into(), 12345))
+        );
+        assert_eq!(
+            parse_host_port("[fe80::1%7]:9999", 53318),
+            Some(("fe80::1%7".into(), 9999))
+        );
+        assert_eq!(
+            parse_host_port("::1", 53318),
+            Some(("::1".into(), 53318))
+        );
+        assert!(parse_host_port("", 53318).is_none());
+        assert!(parse_host_port("192.168.1.5:0", 53318).is_none());
+        assert!(parse_host_port("not-an-ip", 53318).is_none());
+        assert!(parse_host_port("fe80::1", 53318).is_none());
     }
 
     #[test]

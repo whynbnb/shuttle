@@ -90,5 +90,13 @@
   "clear": "清空",
   "chooseDevice": "选择设备",
   "send": "发送",
-  "sendTextTitle": "发送文本给 {name}"
+  "sendTextTitle": "发送文本给 {name}",
+
+  "addDevice": "手动添加设备",
+  "addDeviceHint": "IP 地址，例如 192.168.1.5 或 192.168.1.5:53318",
+  "addDeviceHelp": "用于跨网段、VPN 等无法通过广播发现的设备；不填端口默认使用 53318。",
+  "addDeviceRequested": "已向 {address} 发送探测",
+  "@addDeviceRequested": {"placeholders": {"address": {"type": "String"}}},
+  "addDeviceInvalid": "地址无效",
+  "add": "添加"
 }

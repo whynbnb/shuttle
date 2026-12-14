@@ -127,5 +127,13 @@
   "chooseDevice": "Choose a device",
   "send": "Send",
   "sendTextTitle": "Send text to {name}",
-  "@sendTextTitle": { "placeholders": { "name": { "type": "String" } } }
+  "@sendTextTitle": { "placeholders": { "name": { "type": "String" } } },
+
+  "addDevice": "Add device manually",
+  "addDeviceHint": "IP address, e.g. 192.168.1.5 or 192.168.1.5:53318",
+  "addDeviceHelp": "For routed/VPN peers that broadcast discovery cannot reach. Default port is 53318.",
+  "addDeviceRequested": "Probing {address}",
+  "@addDeviceRequested": {"placeholders": {"address": {"type": "String"}}},
+  "addDeviceInvalid": "Invalid address",
+  "add": "Add"
 }
