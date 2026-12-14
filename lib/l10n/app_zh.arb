@@ -115,5 +115,13 @@
   "receiveSizeLimit": "单次接收大小上限",
   "receiveSizeUnlimited": "不限制",
   "receiveSizeMb": "{size}",
-  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } }
+  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } },
+
+  "roomMenuExport": "导出聊天记录",
+  "roomMenuClear": "清空聊天记录",
+  "roomExported": "已导出到 {path}",
+  "@roomExported": { "placeholders": { "path": { "type": "String" } } },
+  "roomClearConfirmTitle": "清空聊天记录？",
+  "roomClearConfirmBody": "将删除本房间的本机记录，并同步删除在线成员中的对应记录。",
+  "roomCleared": "聊天记录已清空"
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -179,6 +181,46 @@ void main() {
     expect(restored.roomMsgId, 'm1');
     expect(restored.files.single.name, 'a.txt');
     expect(restored.files.single.done, 50);
+  });
+
+  test('room history export writes a readable text file', () {
+    final dir = Directory.systemTemp.createTempSync('shuttle_export_test_');
+    final state = AppState()
+      ..downloadDir = dir.path
+      ..deviceName = 'Laptop'
+      ..room = 'team';
+    state.roomMessages.addAll([
+      RoomMessage(
+        id: 'm1',
+        room: 'team',
+        kind: 'text',
+        direction: 'send',
+        senderId: 'me',
+        senderName: 'Laptop',
+        text: 'hello',
+        status: 'sent',
+        at: 1000,
+      ),
+      RoomMessage(
+        id: 'm2',
+        room: 'team',
+        kind: 'file',
+        direction: 'receive',
+        senderId: 'p1',
+        senderName: 'Phone',
+        files: [RoomFileInfo(name: 'a.txt', size: 12, path: '/tmp/a.txt')],
+        status: 'done',
+        at: 2000,
+      ),
+    ]);
+    final path = state.exportRoomHistory();
+    expect(path, isNotNull);
+    final content = File(path!).readAsStringSync();
+    expect(content, contains('room: team'));
+    expect(content, contains('Laptop: hello'));
+    expect(content, contains('hello'));
+    expect(content, contains('a.txt (12 B)'));
+    dir.deleteSync(recursive: true);
   });
 
   test('CoreConfig includes trusted devices', () {

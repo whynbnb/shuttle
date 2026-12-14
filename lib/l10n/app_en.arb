@@ -152,5 +152,13 @@
   "receiveSizeLimit": "Max receive size per transfer",
   "receiveSizeUnlimited": "Unlimited",
   "receiveSizeMb": "{size}",
-  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } }
+  "@receiveSizeMb": { "placeholders": { "size": { "type": "String" } } },
+
+  "roomMenuExport": "Export chat history",
+  "roomMenuClear": "Clear chat history",
+  "roomExported": "Exported to {path}",
+  "@roomExported": { "placeholders": { "path": { "type": "String" } } },
+  "roomClearConfirmTitle": "Clear chat history?",
+  "roomClearConfirmBody": "This removes local room history and syncs the deletion to online room members.",
+  "roomCleared": "Chat history cleared"
 }

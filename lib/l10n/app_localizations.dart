@@ -715,6 +715,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{size}'**
   String receiveSizeMb(String size);
+
+  /// No description provided for @roomMenuExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Export chat history'**
+  String get roomMenuExport;
+
+  /// No description provided for @roomMenuClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear chat history'**
+  String get roomMenuClear;
+
+  /// No description provided for @roomExported.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported to {path}'**
+  String roomExported(String path);
+
+  /// No description provided for @roomClearConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear chat history?'**
+  String get roomClearConfirmTitle;
+
+  /// No description provided for @roomClearConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This removes local room history and syncs the deletion to online room members.'**
+  String get roomClearConfirmBody;
+
+  /// No description provided for @roomCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat history cleared'**
+  String get roomCleared;
 }
 
 class _AppLocalizationsDelegate

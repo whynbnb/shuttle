@@ -125,6 +125,60 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
               ],
             ),
+            actions: [
+              PopupMenuButton<String>(
+                onSelected: (value) async {
+                  if (value == 'export') {
+                    final path = state.exportRoomHistory();
+                    _toast(
+                      path == null
+                          ? l10n.roomSendFailed
+                          : l10n.roomExported(path),
+                    );
+                  } else if (value == 'clear') {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text(l10n.roomClearConfirmTitle),
+                        content: Text(l10n.roomClearConfirmBody),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: Text(l10n.cancel),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: Text(l10n.clear),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok == true) {
+                      state.clearRoomHistory();
+                      _toast(l10n.roomCleared);
+                    }
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: 'export',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.file_download_outlined),
+                      title: Text(l10n.roomMenuExport),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'clear',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.delete_sweep_outlined),
+                      title: Text(l10n.roomMenuClear),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           body: Column(
             children: [

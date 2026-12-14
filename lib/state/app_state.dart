@@ -882,6 +882,58 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Delete every message in the current room; each deletion is broadcast to
+  /// online room members (same path as per-message delete).
+  void clearRoomHistory() {
+    final targets = roomMessages.where((m) => m.room == room).toList();
+    for (final m in targets) {
+      deleteRoomMessage(m);
+    }
+  }
+
+  /// Export current room history as a plain-text file into the download
+  /// directory. Returns the written path, or null on failure.
+  String? exportRoomHistory() {
+    if (downloadDir.trim().isEmpty) return null;
+    try {
+      final dir = Directory(downloadDir);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final safeRoom = room.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final file = File(
+        '${dir.path}/shuttle-chat-${safeRoom.isEmpty ? 'room' : safeRoom}-$stamp.txt',
+      );
+      final messages = roomMessages.where((m) => m.room == room).toList()
+        ..sort((a, b) => a.at.compareTo(b.at));
+      final out = StringBuffer();
+      out.writeln('Shuttle chat history · room: $room');
+      out.writeln('Exported: ${DateTime.now().toLocal().toIso8601String()}');
+      out.writeln('');
+      for (final m in messages) {
+        final at = DateTime.fromMillisecondsSinceEpoch(
+          m.at > 0 ? m.at : DateTime.now().millisecondsSinceEpoch,
+        ).toLocal().toIso8601String();
+        final who = m.isSend
+            ? (deviceName.isEmpty ? 'Me' : deviceName)
+            : m.senderName;
+        if (m.kind == 'text') {
+          out.writeln('[$at] $who: ${m.text}');
+        } else {
+          final files = m.files
+              .map((f) => '${f.name} (${formatBytes(f.size)})')
+              .join(', ');
+          out.writeln(
+            '[$at] $who: [file] $files${m.status.isEmpty ? '' : ' · ${m.status}'}',
+          );
+        }
+      }
+      file.writeAsStringSync(out.toString(), flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void respondIncoming(
     String transferId,
     bool accept, {

@@ -353,4 +353,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String receiveSizeMb(String size) {
     return '$size';
   }
+
+  @override
+  String get roomMenuExport => '导出聊天记录';
+
+  @override
+  String get roomMenuClear => '清空聊天记录';
+
+  @override
+  String roomExported(String path) {
+    return '已导出到 $path';
+  }
+
+  @override
+  String get roomClearConfirmTitle => '清空聊天记录？';
+
+  @override
+  String get roomClearConfirmBody => '将删除本房间的本机记录，并同步删除在线成员中的对应记录。';
+
+  @override
+  String get roomCleared => '聊天记录已清空';
 }

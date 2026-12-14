@@ -363,4 +363,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String receiveSizeMb(String size) {
     return '$size';
   }
+
+  @override
+  String get roomMenuExport => 'Export chat history';
+
+  @override
+  String get roomMenuClear => 'Clear chat history';
+
+  @override
+  String roomExported(String path) {
+    return 'Exported to $path';
+  }
+
+  @override
+  String get roomClearConfirmTitle => 'Clear chat history?';
+
+  @override
+  String get roomClearConfirmBody =>
+      'This removes local room history and syncs the deletion to online room members.';
+
+  @override
+  String get roomCleared => 'Chat history cleared';
 }

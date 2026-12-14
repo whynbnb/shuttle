@@ -81,6 +81,15 @@ The goal is to fix the two things that hurt LocalSend in practice:
   ongoing notification so Android keeps the Rust sockets alive when the app is
   backgrounded or the screen turns off.
 
+### Chat room
+
+Devices using the same room name can exchange texts and files. Room history is
+stored locally (`room_messages.json`), unread counts appear on the home screen,
+and deletions propagate to online members. The chat page shows online members
+and supports exporting the room history to a text file or clearing it (with
+deletion synced to online peers). File messages use a persistent outbox and
+resumable transfers so temporary disconnects recover automatically.
+
 ## Cross-version compatibility
 
 The cross-version compatibility framework is in place (capability negotiation,
