@@ -6,6 +6,7 @@ class PeerInfo {
   final List<String> addresses;
   final int lastSeen;
   final bool online;
+  final String room;
 
   PeerInfo({
     required this.id,
@@ -15,6 +16,7 @@ class PeerInfo {
     required this.addresses,
     required this.lastSeen,
     required this.online,
+    this.room = '',
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> j) => PeerInfo(
@@ -26,6 +28,7 @@ class PeerInfo {
         (j['addresses'] as List?)?.map((e) => e.toString()).toList() ?? [],
     lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
     online: j['online'] as bool? ?? false,
+    room: j['room'] as String? ?? '',
   );
 }
 
@@ -69,6 +72,8 @@ class TransferInfo {
   final String? error;
   final int startedAt;
   final int finishedAt;
+  final String room;
+  final String roomMsgId;
 
   TransferInfo({
     required this.id,
@@ -83,10 +88,14 @@ class TransferInfo {
     required this.error,
     required this.startedAt,
     required this.finishedAt,
+    this.room = '',
+    this.roomMsgId = '',
   });
 
   bool get isSend => direction == 'send';
-  bool get isActive => status == 'active' || status == 'pending';
+  bool get isActive =>
+      status == 'active' || status == 'pending' || status == 'waiting';
+  bool get isWaiting => status == 'waiting';
   bool get isDone => status == 'done';
   bool get isError => status == 'error' || status == 'cancelled';
   double get progress => totalBytes <= 0
@@ -110,6 +119,8 @@ class TransferInfo {
     error: j['error'] as String?,
     startedAt: (j['started_at'] as num?)?.toInt() ?? 0,
     finishedAt: (j['finished_at'] as num?)?.toInt() ?? 0,
+    room: j['room'] as String? ?? '',
+    roomMsgId: j['room_msg_id'] as String? ?? '',
   );
 }
 
@@ -122,6 +133,7 @@ class TextInfo {
   final String text;
   final String? error;
   final int at;
+  final String room;
 
   TextInfo({
     required this.id,
@@ -132,6 +144,7 @@ class TextInfo {
     required this.text,
     required this.error,
     required this.at,
+    this.room = '',
   });
 
   bool get isSend => direction == 'send';
@@ -144,6 +157,85 @@ class TextInfo {
     peerName: j['peer_name'] as String? ?? 'Unknown',
     status: j['status'] as String? ?? '',
     text: j['text'] as String? ?? '',
+    error: j['error'] as String?,
+    at: (j['at'] as num?)?.toInt() ?? 0,
+    room: j['room'] as String? ?? '',
+  );
+}
+
+class RoomFileInfo {
+  final String name;
+  final int size;
+  final String path;
+
+  RoomFileInfo({required this.name, required this.size, this.path = ''});
+
+  Map<String, dynamic> toJson() => {'name': name, 'size': size, 'path': path};
+
+  factory RoomFileInfo.fromJson(Map<String, dynamic> j) => RoomFileInfo(
+    name: j['name'] as String? ?? '',
+    size: (j['size'] as num?)?.toInt() ?? 0,
+    path: j['path'] as String? ?? '',
+  );
+}
+
+/// A chat-room timeline entry (text or file message), persisted locally.
+class RoomMessage {
+  final String id;
+  final String room;
+  final String kind; // text | file
+  final String direction; // send | receive
+  final String senderId;
+  final String senderName;
+  final String text;
+  List<RoomFileInfo> files;
+  String status;
+  String? error;
+  final int at;
+
+  RoomMessage({
+    required this.id,
+    required this.room,
+    required this.kind,
+    required this.direction,
+    required this.senderId,
+    required this.senderName,
+    this.text = '',
+    List<RoomFileInfo>? files,
+    this.status = '',
+    this.error,
+    required this.at,
+  }) : files = files ?? [];
+
+  bool get isSend => direction == 'send';
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'room': room,
+    'kind': kind,
+    'direction': direction,
+    'sender_id': senderId,
+    'sender_name': senderName,
+    'text': text,
+    'files': files.map((f) => f.toJson()).toList(),
+    'status': status,
+    'error': error,
+    'at': at,
+  };
+
+  factory RoomMessage.fromJson(Map<String, dynamic> j) => RoomMessage(
+    id: j['id'] as String? ?? '',
+    room: j['room'] as String? ?? '',
+    kind: j['kind'] as String? ?? 'text',
+    direction: j['direction'] as String? ?? 'receive',
+    senderId: j['sender_id'] as String? ?? '',
+    senderName: j['sender_name'] as String? ?? '',
+    text: j['text'] as String? ?? '',
+    files: ((j['files'] as List?) ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(RoomFileInfo.fromJson)
+        .toList(),
+    status: j['status'] as String? ?? '',
     error: j['error'] as String?,
     at: (j['at'] as num?)?.toInt() ?? 0,
   );
@@ -180,6 +272,7 @@ class CoreConfig {
   final int maxConnections;
   final String dataDir;
   final String platform;
+  final String room;
 
   CoreConfig({
     required this.deviceName,
@@ -190,6 +283,7 @@ class CoreConfig {
     this.maxConnections = 8,
     required this.dataDir,
     required this.platform,
+    this.room = 'shuttle',
   });
 
   Map<String, dynamic> toJson() => {
@@ -201,6 +295,7 @@ class CoreConfig {
     'max_connections': maxConnections,
     'data_dir': dataDir,
     'platform': platform,
+    'room': room,
   };
 }
 

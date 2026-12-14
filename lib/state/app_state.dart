@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
 
@@ -16,10 +17,15 @@ class AppState extends ChangeNotifier {
   final List<PeerInfo> peers = [];
   final List<TransferInfo> transfers = [];
   final List<TextInfo> texts = [];
+  final List<RoomMessage> roomMessages = [];
   final List<LogEntry> logs = [];
   final List<IncomingRequest> _incomingQueue = [];
   IncomingRequest? get incoming =>
       _incomingQueue.isEmpty ? null : _incomingQueue.first;
+  Timer? _roomPersistTimer;
+  final Set<String> _unreadRoomKeys = {};
+  final Set<String> _deletedRoomKeys = {};
+  String? _visibleRoom;
 
   String deviceId = '';
   bool running = false;
@@ -28,6 +34,7 @@ class AppState extends ChangeNotifier {
 
   String deviceName = '';
   String downloadDir = '';
+  String room = 'shuttle';
   bool autoAccept = true;
   int maxConnections = 8;
   int tcpPort = 53319;
@@ -54,6 +61,47 @@ class AppState extends ChangeNotifier {
   }
 
   List<PeerInfo> get onlinePeers => peers.where((p) => p.online).toList();
+  List<PeerInfo> get roomPeers => peers.where((p) => p.room == room).toList();
+  List<PeerInfo> get onlineRoomPeers =>
+      peers.where((p) => p.room == room && p.online).toList();
+
+  int get roomMessageCount => roomMessages.where((m) => m.room == room).length;
+
+  int get roomUnreadCount => roomMessages
+      .where(
+        (m) =>
+            m.room == room && _unreadRoomKeys.contains(_roomKey(m.room, m.id)),
+      )
+      .length;
+
+  String _roomKey(String room, String id) => '$room\u0000$id';
+
+  bool _markRoomReadInternal(String room) {
+    final keys = roomMessages
+        .where(
+          (m) =>
+              m.room == room &&
+              _unreadRoomKeys.contains(_roomKey(m.room, m.id)),
+        )
+        .map((m) => _roomKey(m.room, m.id))
+        .toList();
+    if (keys.isEmpty) return false;
+    _unreadRoomKeys.removeAll(keys);
+    return true;
+  }
+
+  /// Called by ChatRoomPage while it is visible so incoming messages are not
+  /// counted as unread.
+  void setRoomVisible(String? room) {
+    if (room == null) {
+      _visibleRoom = null;
+      return;
+    }
+    _visibleRoom = room;
+    if (_markRoomReadInternal(room)) {
+      notifyListeners();
+    }
+  }
 
   Future<void> boot() async {
     try {
@@ -84,7 +132,12 @@ class AppState extends ChangeNotifier {
       autoAccept = prefs.getBool('autoAccept') ?? true;
       maxConnections = prefs.getInt('maxConnections') ?? 8;
       _localeCode = prefs.getString('locale') ?? 'system';
+      final savedRoom = prefs.getString('room')?.trim();
+      room = (savedRoom != null && savedRoom.isNotEmpty)
+          ? savedRoom
+          : 'shuttle';
       _dataDir = '${support.path}/shuttle';
+      _loadRoomMessages();
 
       _core = ShuttleCore.load();
       _sub = _core!.events.listen(_onEvent);
@@ -118,6 +171,7 @@ class AppState extends ChangeNotifier {
     maxConnections: maxConnections,
     dataDir: _dataDir,
     platform: _platformId(),
+    room: room,
   );
 
   String _platformId() {
@@ -178,17 +232,24 @@ class AppState extends ChangeNotifier {
           transfers.insert(0, t);
         }
         transfers.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+        if (t.room.isNotEmpty) {
+          _syncRoomFileFromTransfer(t);
+        }
         break;
       case 'text':
         final t = TextInfo.fromJson(ev['text'] as Map<String, dynamic>);
-        final ti = texts.indexWhere((x) => x.id == t.id);
-        if (ti >= 0) {
-          texts[ti] = t;
+        if (t.room.isNotEmpty) {
+          _syncRoomText(t);
         } else {
-          texts.insert(0, t);
+          final ti = texts.indexWhere((x) => x.id == t.id);
+          if (ti >= 0) {
+            texts[ti] = t;
+          } else {
+            texts.insert(0, t);
+          }
+          texts.sort((a, b) => b.at.compareTo(a.at));
+          if (texts.length > 50) texts.removeRange(50, texts.length);
         }
-        texts.sort((a, b) => b.at.compareTo(a.at));
-        if (texts.length > 50) texts.removeRange(50, texts.length);
         break;
       case 'incoming':
         final req = IncomingRequest(
@@ -207,6 +268,12 @@ class AppState extends ChangeNotifier {
         final id = ev['transfer_id'] as String? ?? '';
         _incomingQueue.removeWhere((r) => r.transferId == id);
         break;
+      case 'room_delete':
+        _removeRoomMessage(
+          ev['room'] as String? ?? '',
+          ev['id'] as String? ?? '',
+        );
+        break;
       case 'log':
         logs.insert(
           0,
@@ -220,6 +287,250 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  void _sortRoomMessages() {
+    roomMessages.sort((a, b) => a.at.compareTo(b.at));
+  }
+
+  void _trimRoomMessages() {
+    if (roomMessages.length > 200) {
+      final drop = roomMessages.length - 200;
+      for (var i = 0; i < drop; i++) {
+        _unreadRoomKeys.remove(
+          _roomKey(roomMessages[i].room, roomMessages[i].id),
+        );
+      }
+      roomMessages.removeRange(0, drop);
+    }
+  }
+
+  void _loadRoomMessages() {
+    try {
+      final f = File('$_dataDir/room_messages.json');
+      if (!f.existsSync()) return;
+      final raw = jsonDecode(f.readAsStringSync());
+      if (raw is List) {
+        roomMessages
+          ..clear()
+          ..addAll(
+            raw.whereType<Map<String, dynamic>>().map(RoomMessage.fromJson),
+          );
+        _sortRoomMessages();
+        _trimRoomMessages();
+      }
+    } catch (_) {
+      // Ignore a corrupt/missing history file.
+    }
+  }
+
+  void _schedulePersistRoomMessages() {
+    _roomPersistTimer?.cancel();
+    _roomPersistTimer = Timer(const Duration(milliseconds: 300), () {
+      _persistRoomMessages();
+    });
+  }
+
+  void _persistRoomMessages() {
+    if (_dataDir.isEmpty) return;
+    try {
+      final dir = Directory(_dataDir);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final payload = jsonEncode(roomMessages.map((m) => m.toJson()).toList());
+      final tmp = File('$_dataDir/room_messages.json.tmp');
+      tmp.writeAsStringSync(payload, flush: true);
+      tmp.renameSync('$_dataDir/room_messages.json');
+    } catch (_) {
+      // Persistence is best effort; never crash the UI over it.
+    }
+  }
+
+  void _syncRoomText(TextInfo t) {
+    if (_deletedRoomKeys.contains(_roomKey(t.room, t.id))) return;
+    final idx = roomMessages.indexWhere(
+      (m) => m.id == t.id && m.kind == 'text',
+    );
+    final at = t.at > 0 ? t.at : DateTime.now().millisecondsSinceEpoch;
+    if (idx >= 0) {
+      final m = roomMessages[idx];
+      if (m.status == t.status && m.error == t.error && m.text == t.text) {
+        return;
+      }
+      m.status = t.status;
+      m.error = t.error;
+      _schedulePersistRoomMessages();
+      return;
+    }
+    roomMessages.add(
+      RoomMessage(
+        id: t.id,
+        room: t.room,
+        kind: 'text',
+        direction: t.direction,
+        senderId: t.isSend ? deviceId : t.peerId,
+        senderName: t.isSend ? deviceName : t.peerName,
+        text: t.text,
+        status: t.status,
+        error: t.error,
+        at: at,
+      ),
+    );
+    if (!t.isSend && _visibleRoom != t.room) {
+      _unreadRoomKeys.add(_roomKey(t.room, t.id));
+    }
+    _sortRoomMessages();
+    _trimRoomMessages();
+    _schedulePersistRoomMessages();
+  }
+
+  List<TransferInfo> _roomTransfersFor(String msgId) {
+    return transfers
+        .where(
+          (x) =>
+              x.roomMsgId == msgId ||
+              (x.roomMsgId.isEmpty && x.room.isNotEmpty && x.id == msgId),
+        )
+        .toList();
+  }
+
+  String _computeRoomFileStatus(String msgId) {
+    final related = _roomTransfersFor(msgId);
+    if (related.isEmpty) return 'done';
+    if (related.every((x) => x.isDone)) return 'done';
+    if (related.any((x) => x.status == 'active')) return 'active';
+    if (related.any((x) => x.status == 'pending')) return 'active';
+    if (related.every((x) => x.status == 'cancelled')) return 'cancelled';
+    if (related.any((x) => x.status == 'error')) return 'error';
+    if (related.any((x) => x.status == 'waiting')) return 'waiting';
+    if (related.every((x) => x.isError)) return 'error';
+    return 'done';
+  }
+
+  String? _computeRoomFileError(String msgId) {
+    for (final t in _roomTransfersFor(msgId)) {
+      if (t.status == 'error' && t.error != null && t.error!.isNotEmpty) {
+        return t.error;
+      }
+    }
+    return null;
+  }
+
+  bool _filesDiffer(List<RoomFileInfo> a, List<RoomFileInfo> b) {
+    if (a.length != b.length) return true;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].name != b[i].name ||
+          a[i].size != b[i].size ||
+          a[i].path != b[i].path) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _syncRoomFileFromTransfer(TransferInfo t) {
+    final msgId = t.roomMsgId.isNotEmpty ? t.roomMsgId : t.id;
+    if (_deletedRoomKeys.contains(_roomKey(t.room, msgId))) return;
+    final at = t.startedAt > 0
+        ? t.startedAt
+        : DateTime.now().millisecondsSinceEpoch;
+    final fileInfos = t.files
+        .map((f) => RoomFileInfo(name: f.name, size: f.size, path: f.path))
+        .toList();
+    final idx = roomMessages.indexWhere(
+      (m) => m.id == msgId && m.kind == 'file',
+    );
+    var dirty = false;
+    if (idx < 0) {
+      roomMessages.add(
+        RoomMessage(
+          id: msgId,
+          room: t.room,
+          kind: 'file',
+          direction: t.direction,
+          senderId: t.isSend ? deviceId : t.peerId,
+          senderName: t.isSend ? deviceName : t.peerName,
+          files: fileInfos,
+          status: _computeRoomFileStatus(msgId),
+          error: _computeRoomFileError(msgId),
+          at: at,
+        ),
+      );
+      if (t.direction == 'receive' && _visibleRoom != t.room) {
+        _unreadRoomKeys.add(_roomKey(t.room, msgId));
+      }
+      _sortRoomMessages();
+      _trimRoomMessages();
+      dirty = true;
+    } else {
+      final m = roomMessages[idx];
+      if (fileInfos.isNotEmpty && _filesDiffer(m.files, fileInfos)) {
+        m.files = fileInfos;
+        dirty = true;
+      }
+      final status = _computeRoomFileStatus(msgId);
+      final error = _computeRoomFileError(msgId);
+      if (m.status != status || m.error != error) {
+        m.status = status;
+        m.error = error;
+        dirty = true;
+      }
+    }
+    if (dirty) _schedulePersistRoomMessages();
+  }
+
+  /// Removes a room message locally. Returns whether it existed.
+  bool _removeRoomMessage(String room, String id) {
+    if (room.isEmpty || id.isEmpty) return false;
+    final key = _roomKey(room, id);
+    final idx = roomMessages.indexWhere((m) => m.room == room && m.id == id);
+    if (idx < 0) {
+      // Keep a tombstone so a late/out-of-order transfer event cannot
+      // resurrect a message that was already deleted by a room peer.
+      _unreadRoomKeys.remove(key);
+      _deletedRoomKeys.add(key);
+      return false;
+    }
+    final removed = roomMessages.removeAt(idx);
+    _unreadRoomKeys.remove(key);
+    _deletedRoomKeys.add(key);
+    if (removed.kind == 'file') {
+      for (final t in _roomTransfersFor(id)) {
+        if (t.isActive) {
+          _core?.cancel(t.id);
+        }
+      }
+    }
+    _persistRoomMessages();
+    return true;
+  }
+
+  /// Delete a chat record and broadcast the deletion to all online room peers.
+  void deleteRoomMessage(RoomMessage message) {
+    _removeRoomMessage(message.room, message.id);
+    _core?.deleteRoomMessage(message.room, message.id);
+    notifyListeners();
+  }
+
+  String? sendRoomText(String text) {
+    final id = _core?.sendRoomText(room, text);
+    if (id == null) {
+      logs.insert(0, LogEntry('error', 'Failed to send room text'));
+      notifyListeners();
+    }
+    return id;
+  }
+
+  String? sendRoomFiles(List<String> paths) {
+    if (paths.isEmpty) return null;
+    final id = _core?.sendRoomFiles(room, paths);
+    if (id == null) {
+      logs.insert(0, LogEntry('error', 'Failed to send room files'));
+      notifyListeners();
+    }
+    return id;
+  }
+
+  List<TransferInfo> roomTransfersForMessage(String msgId) =>
+      _roomTransfersFor(msgId);
 
   void sendFiles(String targetId, List<String> paths) {
     if (paths.isEmpty) return;
@@ -262,15 +573,27 @@ class AppState extends ChangeNotifier {
     String? dir,
     bool? accept,
     int? connections,
+    String? room,
   }) async {
     if (name != null && name.trim().isNotEmpty) deviceName = name.trim();
     if (dir != null && dir.trim().isNotEmpty) downloadDir = dir.trim();
+    if (room != null && room.trim().isNotEmpty) {
+      final newRoom = room.trim();
+      if (newRoom != this.room) {
+        this.room = newRoom;
+        if (_visibleRoom != null) {
+          _visibleRoom = newRoom;
+          _markRoomReadInternal(newRoom);
+        }
+      }
+    }
     if (accept != null) autoAccept = accept;
     if (connections != null) maxConnections = connections;
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('deviceName', deviceName);
     await prefs.setString('downloadDir', downloadDir);
+    await prefs.setString('room', this.room);
     await prefs.setBool('autoAccept', autoAccept);
     await prefs.setInt('maxConnections', maxConnections);
 
@@ -287,6 +610,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _roomPersistTimer?.cancel();
+    _persistRoomMessages();
     _sub?.cancel();
     _core?.dispose();
     _core = null;

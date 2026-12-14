@@ -33,6 +33,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late final TextEditingController _name = TextEditingController(
     text: widget.state.deviceName,
   );
+  late final TextEditingController _room = TextEditingController(
+    text: widget.state.room,
+  );
   late String _dir = widget.state.downloadDir;
   late bool _autoAccept = widget.state.autoAccept;
   late double _connections = widget.state.maxConnections.toDouble();
@@ -40,6 +43,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _room.dispose();
     super.dispose();
   }
 
@@ -83,6 +87,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               decoration: InputDecoration(
                 labelText: l10n.deviceName,
                 prefixIcon: const Icon(Icons.badge_outlined),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _room,
+              decoration: InputDecoration(
+                labelText: l10n.roomName,
+                helperText: l10n.roomNameHint,
+                helperMaxLines: 2,
+                prefixIcon: const Icon(Icons.meeting_room_outlined),
               ),
             ),
             const SizedBox(height: 14),
@@ -184,6 +198,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   await widget.state.saveSettings(
                     name: _name.text,
                     dir: _dir,
+                    room: _room.text,
                     accept: _autoAccept,
                     connections: _connections.round(),
                   );

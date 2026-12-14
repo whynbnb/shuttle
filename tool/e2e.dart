@@ -323,7 +323,107 @@ Future<void> main() async {
     exit(1);
   }
 
-  stdout.writeln('E2E PASS: edge cases verified');
+  // ---- scenario 6: chat room text + reliable room file ----
+  if (peer.room != 'shuttle') {
+    stdout.writeln('E2E FAIL: peer room not advertised: ${peer.room}');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final roomTextId = core.sendRoomText('shuttle', 'hello room 中文');
+  if (roomTextId == null) {
+    stdout.writeln('E2E FAIL: room text rejected');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final roomTextFile = File('$dirA/received_room_text.txt');
+  var roomTextOk = false;
+  for (var i = 0; i < 60; i++) {
+    if (roomTextFile.existsSync() &&
+        roomTextFile.readAsStringSync() == 'shuttle|hello room 中文') {
+      roomTextOk = true;
+      break;
+    }
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+  if (!roomTextOk) {
+    stdout.writeln('E2E FAIL: room text not received intact');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final roomFile = File('$dirB/roomfile.bin');
+  final roomBytes = List<int>.generate(100000, (i) => (i * 13 + 3) % 256);
+  roomFile.writeAsBytesSync(roomBytes);
+  final roomMsgId = core.sendRoomFiles('shuttle', [roomFile.path]);
+  if (roomMsgId == null) {
+    stdout.writeln('E2E FAIL: room file rejected');
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  var roomFileOk = false;
+  for (var i = 0; i < 200; i++) {
+    final related = core
+        .getTransfers()
+        .where((t) => t.roomMsgId == roomMsgId)
+        .toList();
+    if (related.isNotEmpty && related.every((t) => t.isDone)) {
+      roomFileOk = related.every((t) => t.room == 'shuttle');
+      break;
+    }
+    if (related.any((t) => t.isError)) {
+      stdout.writeln(
+        'E2E FAIL: room file error: ${related.map((t) => t.error).toList()}',
+      );
+      proc.kill(ProcessSignal.sigkill);
+      exit(1);
+    }
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+  final roomOut = File('$dirA/dl/roomfile.bin');
+  if (!roomFileOk ||
+      !roomOut.existsSync() ||
+      roomOut.lengthSync() != roomBytes.length) {
+    stdout.writeln('E2E FAIL: room file not delivered');
+    _dumpReceiverLog(dirA);
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+  final gotRoom = roomOut.readAsBytesSync();
+  for (var i = 0; i < roomBytes.length; i++) {
+    if (gotRoom[i] != roomBytes[i]) {
+      stdout.writeln('E2E FAIL: room file mismatch at $i');
+      proc.kill(ProcessSignal.sigkill);
+      exit(1);
+    }
+  }
+
+  // ---- scenario 7: deletion propagates to online room members ----
+  core.deleteRoomMessage('shuttle', roomTextId);
+  core.deleteRoomMessage('shuttle', roomMsgId);
+  final deletedFile = File('$dirA/deleted_room_msgs.txt');
+  var deletedOk = false;
+  for (var i = 0; i < 60; i++) {
+    if (deletedFile.existsSync()) {
+      final lines = deletedFile
+          .readAsStringSync()
+          .split('\n')
+          .where((l) => l.isNotEmpty)
+          .toList();
+      if (lines.contains('shuttle|$roomTextId') &&
+          lines.contains('shuttle|$roomMsgId')) {
+        deletedOk = true;
+        break;
+      }
+    }
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+  if (!deletedOk) {
+    stdout.writeln('E2E FAIL: room delete not propagated');
+    _dumpReceiverLog(dirA);
+    proc.kill(ProcessSignal.sigkill);
+    exit(1);
+  }
+
+  stdout.writeln('E2E PASS: edge cases + chat room + delete sync verified');
   proc.kill(ProcessSignal.sigkill);
   exit(0);
 }

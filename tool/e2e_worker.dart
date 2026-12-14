@@ -31,8 +31,16 @@ Future<void> main(List<String> args) async {
     if (e['type'] == 'text') {
       final t = e['text'] as Map<String, dynamic>;
       if (t['direction'] == 'receive') {
-        File('$dir/received_text.txt').writeAsStringSync(t['text'] as String? ?? '');
-        stdout.writeln('receiver got text');
+        final room = t['room'] as String? ?? '';
+        if (room.isNotEmpty) {
+          File('$dir/received_room_text.txt')
+              .writeAsStringSync('$room|${t['text'] ?? ''}');
+          stdout.writeln('receiver got room text');
+        } else {
+          File('$dir/received_text.txt')
+              .writeAsStringSync(t['text'] as String? ?? '');
+          stdout.writeln('receiver got text');
+        }
       }
     }
     if (e['type'] == 'transfer') {
@@ -44,16 +52,26 @@ Future<void> main(List<String> args) async {
         stdout.writeln('receiver transfer ${t['status']}');
       }
     }
+    if (e['type'] == 'room_delete') {
+      File('$dir/deleted_room_msgs.txt').writeAsStringSync(
+        '${e['room']}|${e['id']}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+      stdout.writeln('receiver got room delete');
+    }
   });
 
-  final res = core.start(CoreConfig(
-    deviceName: 'E2E-Receiver',
-    downloadDir: dl.path,
-    tcpPort: tcp,
-    discoveryPort: disc,
-    dataDir: dir,
-    platform: 'linux',
-  ));
+  final res = core.start(
+    CoreConfig(
+      deviceName: 'E2E-Receiver',
+      downloadDir: dl.path,
+      tcpPort: tcp,
+      discoveryPort: disc,
+      dataDir: dir,
+      platform: 'linux',
+    ),
+  );
   File('$dir/id.txt').writeAsStringSync(res['deviceId']?.toString() ?? '');
   stdout.writeln('receiver started id=${res['deviceId']}');
 

@@ -19,6 +19,8 @@ struct KnownPeer {
     #[serde(default = "crate::protocol::default_discovery_port")]
     discovery_port: u16,
     addresses: Vec<String>,
+    #[serde(default = "crate::protocol::default_room")]
+    room: String,
 }
 
 fn known_path(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -42,6 +44,22 @@ fn save_known(data_dir: &std::path::Path, peers: &[KnownPeer]) {
     }
 }
 
+fn known_to_addrs(known: &[KnownPeer]) -> Vec<(Ipv4Addr, u16)> {
+    known
+        .iter()
+        .flat_map(|k| {
+            let dp = if k.discovery_port == 0 {
+                crate::state::DISCOVERY_PORT
+            } else {
+                k.discovery_port
+            };
+            k.addresses
+                .iter()
+                .filter_map(move |a| a.parse::<Ipv4Addr>().ok().map(|ip| (ip, dp)))
+        })
+        .collect()
+}
+
 fn announce_packet(ep: &Endpoint, reply: bool) -> Vec<u8> {
     let a = Announce {
         t: "announce".into(),
@@ -52,6 +70,7 @@ fn announce_packet(ep: &Endpoint, reply: bool) -> Vec<u8> {
         tcp_port: ep.tcp_port,
         discovery_port: ep.discovery_port,
         reply,
+        room: ep.room.clone(),
     };
     serde_json::to_vec(&a).unwrap_or_default()
 }
@@ -65,6 +84,7 @@ async fn endpoint_of(state: &Arc<AppState>) -> Endpoint {
         version: VERSION,
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
+        room: cfg.room.clone(),
     }
 }
 
@@ -152,6 +172,11 @@ async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock
         version: a.v,
         tcp_port: a.tcp_port,
         discovery_port: a.discovery_port,
+        room: if a.room.trim().is_empty() {
+            crate::protocol::default_room()
+        } else {
+            a.room.clone()
+        },
     };
     let addr = src.ip().to_canonical().to_string();
     if upsert_peer(state, ep.clone(), addr).await {
@@ -177,19 +202,8 @@ async fn announcer(
     known: Vec<KnownPeer>,
 ) {
     let mut tick: u64 = 0;
-    let mut known_addrs: Vec<(Ipv4Addr, u16)> = known
-        .iter()
-        .flat_map(|k| {
-            let dp = if k.discovery_port == 0 {
-                crate::state::DISCOVERY_PORT
-            } else {
-                k.discovery_port
-            };
-            k.addresses
-                .iter()
-                .filter_map(move |a| a.parse::<Ipv4Addr>().ok().map(|ip| (ip, dp)))
-        })
-        .collect();
+    let mut known_list = known;
+    let mut known_addrs: Vec<(Ipv4Addr, u16)> = known_to_addrs(&known_list);
 
     loop {
         let cfg = state.config.read().await.clone();
@@ -201,6 +215,7 @@ async fn announcer(
             version: VERSION,
             tcp_port: cfg.tcp_port,
             discovery_port: cfg.discovery_port,
+            room: cfg.room.clone(),
         };
         let pkt = announce_packet(&ep, false);
 
@@ -247,35 +262,35 @@ async fn announcer(
             }
         }
 
-        // Refresh the persisted known-peer list from the live table occasionally.
-        if tick % 6 == 0 {
+        // Merge live peers into the remembered list instead of replacing it:
+        // an initial empty live table must never wipe persisted peers, and
+        // offline peers stay probe-able so they can reconnect after a restart.
+        if tick == 0 || tick % 6 == 0 {
             let peers = state.peers.read().await;
-            let list: Vec<KnownPeer> = peers
-                .values()
-                .map(|p| KnownPeer {
+            for p in peers.values() {
+                let kp = KnownPeer {
                     id: p.endpoint.device_id.clone(),
                     name: p.endpoint.device_name.clone(),
                     platform: p.endpoint.platform.clone(),
                     tcp_port: p.endpoint.tcp_port,
                     discovery_port: p.endpoint.discovery_port,
                     addresses: p.addresses.clone(),
-                })
-                .collect();
+                    room: p.endpoint.room.clone(),
+                };
+                known_list.retain(|k| k.id != kp.id);
+                known_list.push(kp);
+            }
             drop(peers);
-            save_known(&cfg.data_path(), &list);
-            known_addrs = list
-                .iter()
-                .flat_map(|k| {
-                    let dp = if k.discovery_port == 0 {
-                        crate::state::DISCOVERY_PORT
-                    } else {
-                        k.discovery_port
-                    };
-                    k.addresses
-                        .iter()
-                        .filter_map(move |a| a.parse::<Ipv4Addr>().ok().map(|ip| (ip, dp)))
-                })
-                .collect();
+            if known_list.len() > 100 {
+                let drop_n = known_list.len() - 100;
+                known_list.drain(0..drop_n);
+            }
+            // Do not persist an empty list at startup before discovery had a
+            // chance to see any peer; keep the file from the previous run.
+            if tick > 0 || !known_list.is_empty() {
+                save_known(&cfg.data_path(), &known_list);
+            }
+            known_addrs = known_to_addrs(&known_list);
         }
 
         tick += 1;

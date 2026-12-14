@@ -116,6 +116,84 @@ abstract class AppLocalizations {
   /// **'Device name'**
   String get deviceName;
 
+  /// No description provided for @roomName.
+  ///
+  /// In en, this message translates to:
+  /// **'Room name'**
+  String get roomName;
+
+  /// No description provided for @roomNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices with the same room name chat and share files together'**
+  String get roomNameHint;
+
+  /// No description provided for @chatRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat room'**
+  String get chatRoom;
+
+  /// No description provided for @roomTotalCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} total'**
+  String roomTotalCount(int count);
+
+  /// No description provided for @roomUnreadCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} unread'**
+  String roomUnreadCount(int count);
+
+  /// No description provided for @delete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get delete;
+
+  /// No description provided for @roomOnlineMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} online in room'**
+  String roomOnlineMembers(int count);
+
+  /// No description provided for @roomEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No messages yet. Say hello!'**
+  String get roomEmpty;
+
+  /// No description provided for @roomInputHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Message the room…'**
+  String get roomInputHint;
+
+  /// No description provided for @noRoomMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'No one else is online in this room'**
+  String get noRoomMembers;
+
+  /// No description provided for @roomSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to send'**
+  String get roomSendFailed;
+
+  /// No description provided for @waitingForPeer.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for device to reconnect…'**
+  String get waitingForPeer;
+
+  /// No description provided for @you.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get you;
+
   /// No description provided for @downloadFolder.
   ///
   /// In en, this message translates to:

@@ -161,19 +161,109 @@ fn parse_done_payload(payload: &[u8]) -> anyhow::Result<Done> {
     Ok(serde_json::from_slice::<Done>(payload)?)
 }
 
+struct SendOptions {
+    room: String,
+    room_msg_id: String,
+    reliable: bool,
+    peer_name_hint: String,
+}
+
+impl SendOptions {
+    fn direct() -> Self {
+        SendOptions {
+            room: String::new(),
+            room_msg_id: String::new(),
+            reliable: false,
+            peer_name_hint: String::new(),
+        }
+    }
+}
+
 pub async fn send_files(
     state: Arc<AppState>,
     transfer_id: String,
     target_id: String,
     paths: Vec<String>,
 ) -> anyhow::Result<()> {
+    send_files_impl(
+        state,
+        transfer_id,
+        target_id,
+        paths,
+        SendOptions::direct(),
+    )
+    .await
+}
+
+/// Reliable room delivery: retries transient network failures, waits for an
+/// offline peer to come back, and relies on receiver-side resume bitmaps so
+/// already transferred chunks are never re-sent.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_files_reliable(
+    state: Arc<AppState>,
+    transfer_id: String,
+    target_id: String,
+    paths: Vec<String>,
+    room: String,
+    room_msg_id: String,
+    peer_name_hint: String,
+) -> anyhow::Result<()> {
+    let result = send_files_impl(
+        state.clone(),
+        transfer_id.clone(),
+        target_id,
+        paths,
+        SendOptions {
+            room,
+            room_msg_id,
+            reliable: true,
+            peer_name_hint,
+        },
+    )
+    .await;
+    // Reached on success, cancel, or permanent failure. If the task is aborted
+    // by app shutdown the entry stays on disk for the next launch.
+    state::outbox_remove(&state, &transfer_id);
+    result
+}
+
+async fn send_files_impl(
+    state: Arc<AppState>,
+    transfer_id: String,
+    target_id: String,
+    paths: Vec<String>,
+    opts: SendOptions,
+) -> anyhow::Result<()> {
     let peer = {
         let peers = state.peers.read().await;
         peers.get(&target_id).cloned()
     };
-    let Some(peer) = peer else {
-        return fail_new(&state, &transfer_id, &target_id, &target_id, "device not found").await;
-    };
+    if !opts.reliable && peer.is_none() {
+        return fail_new(
+            &state,
+            &transfer_id,
+            &target_id,
+            &target_id,
+            &opts.room,
+            &opts.room_msg_id,
+            "device not found",
+        )
+        .await;
+    }
+    let peer_id = peer
+        .as_ref()
+        .map(|p| p.endpoint.device_id.clone())
+        .unwrap_or_else(|| target_id.clone());
+    let peer_name = peer
+        .as_ref()
+        .map(|p| p.endpoint.device_name.clone())
+        .unwrap_or_else(|| {
+            if opts.peer_name_hint.trim().is_empty() {
+                target_id.clone()
+            } else {
+                opts.peer_name_hint.clone()
+            }
+        });
 
     let (inputs, root_name) = match net::collect_inputs(&paths) {
         Ok(x) => x,
@@ -181,8 +271,10 @@ pub async fn send_files(
             return fail_new(
                 &state,
                 &transfer_id,
-                &peer.endpoint.device_id,
-                &peer.endpoint.device_name,
+                &peer_id,
+                &peer_name,
+                &opts.room,
+                &opts.room_msg_id,
                 &format!("cannot read files: {}", e),
             )
             .await
@@ -192,8 +284,10 @@ pub async fn send_files(
         return fail_new(
             &state,
             &transfer_id,
-            &peer.endpoint.device_id,
-            &peer.endpoint.device_name,
+            &peer_id,
+            &peer_name,
+            &opts.room,
+            &opts.room_msg_id,
             "no files selected",
         )
         .await;
@@ -227,8 +321,8 @@ pub async fn send_files(
     let info = TransferInfo {
         id: transfer_id.clone(),
         direction: "send".into(),
-        peer_id: peer.endpoint.device_id.clone(),
-        peer_name: peer.endpoint.device_name.clone(),
+        peer_id: peer_id.clone(),
+        peer_name: peer_name.clone(),
         status: "pending".into(),
         total_bytes: total,
         done_bytes: 0,
@@ -237,6 +331,8 @@ pub async fn send_files(
         error: None,
         started_at: now_ms(),
         finished_at: 0,
+        room: opts.room.clone(),
+        room_msg_id: opts.room_msg_id.clone(),
     };
     {
         state
@@ -254,16 +350,33 @@ pub async fn send_files(
         .await
         .insert(transfer_id.clone(), cancel.clone());
 
-    let result = do_send(
-        &state,
-        &transfer_id,
-        &peer,
-        &root_name,
-        &inputs,
-        &metas,
-        &cancel,
-    )
-    .await;
+    let result = if opts.reliable {
+        reliable_send_loop(
+            &state,
+            &transfer_id,
+            &target_id,
+            &root_name,
+            &inputs,
+            &metas,
+            &opts.room,
+            &opts.room_msg_id,
+            &cancel,
+        )
+        .await
+    } else {
+        do_send(
+            &state,
+            &transfer_id,
+            peer.as_ref().unwrap(),
+            &root_name,
+            &inputs,
+            &metas,
+            &opts.room,
+            &opts.room_msg_id,
+            &cancel,
+        )
+        .await
+    };
 
     state.cancel.write().await.remove(&transfer_id);
     state.progress.write().await.remove(&transfer_id);
@@ -284,7 +397,7 @@ pub async fn send_files(
             Ok(())
         }
         Err(e) => {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Relaxed) || e.to_string() == "cancelled" {
                 state::update_transfer(&state, &transfer_id, |t| {
                     t.status = "cancelled".into();
                     t.error = Some("cancelled".into());
@@ -295,6 +408,138 @@ pub async fn send_files(
                 Ok(())
             } else {
                 fail(&state, &transfer_id, &e.to_string()).await
+            }
+        }
+    }
+}
+
+async fn mark_waiting(state: &Arc<AppState>, transfer_id: &str) {
+    state::update_transfer(state, transfer_id, |t| {
+        t.status = "waiting".into();
+        t.error = None;
+        t.speed = 0;
+    })
+    .await;
+}
+
+async fn sleep_cancelable(cancel: &Arc<AtomicBool>, dur: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + dur;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let step = (deadline - now).min(Duration::from_millis(100));
+        tokio::time::sleep(step).await;
+    }
+}
+
+fn is_permanent_send_error(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "cancelled",
+        "receiver declined",
+        "receiver reported failure",
+        "checksum mismatch",
+        "incomplete files",
+        "cannot read files",
+        "no files selected",
+        "failed to fill whole buffer",
+        "no such file or directory",
+        "permission denied",
+        "no space left",
+        "read-only file system",
+        "invalid manifest",
+        "bad manifest",
+        "bad hello",
+        "bad config",
+        "refusing to write through symlink",
+        "destination exists and is not a file",
+        "duplicate destination path",
+        "conflicting file and directory",
+        "file name too long",
+        "too many files",
+        "manifest has no files",
+        "invalid transfer id",
+        "receiver requested",
+        "bad chunk",
+        "chunk too large",
+        "chunk transfer id mismatch",
+    ];
+    PATTERNS.iter().any(|p| m.contains(p))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reliable_send_loop(
+    state: &Arc<AppState>,
+    transfer_id: &str,
+    target_id: &str,
+    root_name: &str,
+    inputs: &[net::InputFile],
+    metas: &[FileMeta],
+    room: &str,
+    room_msg_id: &str,
+    cancel: &Arc<AtomicBool>,
+) -> anyhow::Result<()> {
+    let mut attempt = 0u32;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
+        let peer = {
+            let peers = state.peers.read().await;
+            peers.get(target_id).cloned()
+        };
+        let Some(peer) = peer else {
+            mark_waiting(state, transfer_id).await;
+            if sleep_cancelable(cancel, Duration::from_millis(500)).await {
+                anyhow::bail!("cancelled");
+            }
+            continue;
+        };
+        if !peer.online() || peer.endpoint.tcp_port == 0 || peer.addresses.is_empty() {
+            mark_waiting(state, transfer_id).await;
+            if sleep_cancelable(cancel, Duration::from_millis(500)).await {
+                anyhow::bail!("cancelled");
+            }
+            continue;
+        }
+
+        let res = do_send(
+            state,
+            transfer_id,
+            &peer,
+            root_name,
+            inputs,
+            metas,
+            room,
+            room_msg_id,
+            cancel,
+        )
+        .await;
+        state.progress.write().await.remove(transfer_id);
+
+        match res {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                if cancel.load(Ordering::Relaxed) {
+                    anyhow::bail!("cancelled");
+                }
+                let msg = e.to_string();
+                if is_permanent_send_error(&msg) {
+                    return Err(e);
+                }
+                // Transient failure (connection reset, timeout, receiver
+                // restarting, ...): wait for the device to come back and retry.
+                mark_waiting(state, transfer_id).await;
+                attempt = attempt.saturating_add(1);
+                let delay_ms = (500 + (attempt.min(5) as u64) * 500).min(3000);
+                if sleep_cancelable(cancel, Duration::from_millis(delay_ms)).await {
+                    anyhow::bail!("cancelled");
+                }
             }
         }
     }
@@ -330,7 +575,7 @@ pub async fn send_text(
             } else if text.len() > MAX_TEXT_BYTES {
                 Err(anyhow::anyhow!("text too large"))
             } else {
-                do_send_text(&state, &id, peer, &text).await
+                do_send_text(&state, &id, peer, &text, "").await
             }
         }
     };
@@ -352,6 +597,7 @@ pub async fn send_text(
                         text,
                         error: None,
                         at: now_ms(),
+                        room: String::new(),
                     },
                 },
             );
@@ -370,6 +616,7 @@ pub async fn send_text(
                         text,
                         error: Some(e.to_string()),
                         at: now_ms(),
+                        room: String::new(),
                     },
                 },
             );
@@ -378,11 +625,80 @@ pub async fn send_text(
     }
 }
 
+/// Broadcast a room text message concurrently to the targeted room members and
+/// emit a single `Text` event carrying the room name.
+pub async fn send_room_text(
+    state: Arc<AppState>,
+    id: String,
+    room: String,
+    text: String,
+    target_ids: Vec<String>,
+) -> anyhow::Result<()> {
+    let mut set = JoinSet::new();
+    for target in target_ids {
+        let st = state.clone();
+        let id = id.clone();
+        let room = room.clone();
+        let text = text.clone();
+        set.spawn(async move {
+            let peer = {
+                let peers = st.peers.read().await;
+                peers.get(&target).cloned()
+            };
+            match peer {
+                Some(p) if p.online() => do_send_text(&st, &id, &p, &text, &room).await,
+                Some(_) => Err(anyhow::anyhow!("device offline")),
+                None => Err(anyhow::anyhow!("device not found")),
+            }
+        });
+    }
+
+    let mut success = 0usize;
+    let mut last_err: Option<String> = None;
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok(Ok(())) => success += 1,
+            Ok(Err(e)) => last_err = Some(e.to_string()),
+            Err(e) => last_err = Some(e.to_string()),
+        }
+    }
+    let (status, error) = if success > 0 {
+        ("sent".to_string(), None)
+    } else {
+        (
+            "error".to_string(),
+            Some(
+                last_err
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "no online devices in room".into()),
+            ),
+        )
+    };
+    state::emit(
+        &state,
+        state::Event::Text {
+            text: TextInfo {
+                id,
+                direction: "send".into(),
+                peer_id: String::new(),
+                peer_name: room.clone(),
+                status,
+                text,
+                error,
+                at: now_ms(),
+                room,
+            },
+        },
+    );
+    Ok(())
+}
+
 async fn do_send_text(
     state: &Arc<AppState>,
     id: &str,
     peer: &Peer,
     text: &str,
+    room: &str,
 ) -> anyhow::Result<()> {
     let cands = candidates(peer);
     if cands.is_empty() {
@@ -417,6 +733,7 @@ async fn do_send_text(
             &TextMessage {
                 id: id.to_string(),
                 text: text.to_string(),
+                room: room.to_string(),
             },
         ),
     )
@@ -440,11 +757,106 @@ async fn do_send_text(
     Ok(())
 }
 
+/// Broadcast a room history deletion to all currently online room members.
+pub async fn send_room_delete(
+    state: Arc<AppState>,
+    room: String,
+    id: String,
+    target_ids: Vec<String>,
+) -> anyhow::Result<()> {
+    let mut set = JoinSet::new();
+    for target in target_ids {
+        let st = state.clone();
+        let room = room.clone();
+        let id = id.clone();
+        set.spawn(async move {
+            let peer = {
+                let peers = st.peers.read().await;
+                peers.get(&target).cloned()
+            };
+            match peer {
+                Some(p) if p.online() => do_send_room_delete(&st, &p, &room, &id).await,
+                Some(_) => Err(anyhow::anyhow!("device offline")),
+                None => Err(anyhow::anyhow!("device not found")),
+            }
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        if let Ok(Err(e)) = res {
+            eprintln!("[shuttle] room delete delivery failed: {e}");
+        }
+    }
+    Ok(())
+}
+
+async fn do_send_room_delete(
+    state: &Arc<AppState>,
+    peer: &Peer,
+    room: &str,
+    id: &str,
+) -> anyhow::Result<()> {
+    let cands = candidates(peer);
+    if cands.is_empty() {
+        anyhow::bail!("no usable address for peer");
+    }
+    let control = connect_any(&cands)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("cannot connect to peer"))?;
+    let (r, w) = control.into_split();
+    let mut r = tokio::io::BufReader::new(r);
+    let mut w = tokio::io::BufWriter::new(w);
+    let live = || false;
+
+    io_wait(live, 15, write_json(&mut w, K_HELLO, &our_endpoint(state).await)).await?;
+    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
+    match kind {
+        K_HELLO_ACK => {
+            let _: Endpoint = serde_json::from_slice(&payload)?;
+        }
+        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
+        other => anyhow::bail!("unexpected hello reply frame {other}"),
+    }
+
+    io_wait(
+        live,
+        15,
+        write_json(
+            &mut w,
+            K_ROOM_DELETE,
+            &RoomDelete {
+                room: room.to_string(),
+                id: id.to_string(),
+            },
+        ),
+    )
+    .await?;
+
+    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
+    match kind {
+        K_DONE => {
+            let done = parse_done_payload(&payload)?;
+            if !done.ok {
+                anyhow::bail!(if done.err.is_empty() {
+                    "receiver rejected delete".to_string()
+                } else {
+                    done.err
+                });
+            }
+        }
+        K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
+        other => anyhow::bail!("unexpected delete reply frame {other}"),
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn fail_new(
     state: &Arc<AppState>,
     id: &str,
     peer_id: &str,
     peer_name: &str,
+    room: &str,
+    room_msg_id: &str,
     msg: &str,
 ) -> anyhow::Result<()> {
     let snapshot = {
@@ -462,6 +874,8 @@ async fn fail_new(
             error: None,
             started_at: now_ms(),
             finished_at: 0,
+            room: room.to_string(),
+            room_msg_id: room_msg_id.to_string(),
         });
         t.status = "error".into();
         t.error = Some(msg.to_string());
@@ -517,6 +931,7 @@ fn validate_ranges(ranges: &[Range], metas: &[FileMeta]) -> anyhow::Result<Vec<R
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn do_send(
     state: &Arc<AppState>,
     transfer_id: &str,
@@ -524,6 +939,8 @@ async fn do_send(
     root_name: &str,
     inputs: &[net::InputFile],
     metas: &[FileMeta],
+    room: &str,
+    room_msg_id: &str,
     cancel: &Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     let cands = candidates(peer);
@@ -558,6 +975,8 @@ async fn do_send(
         transfer_id: transfer_id.to_string(),
         files: metas.to_vec(),
         root_name: root_name.to_string(),
+        room: room.to_string(),
+        room_msg_id: room_msg_id.to_string(),
     };
     io_wait(cancelled, 15, write_json(&mut w, K_MANIFEST, &manifest)).await?;
     // Receivers may wait up to 120s for the user to approve the transfer.
@@ -835,6 +1254,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         version: VERSION,
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
+        room: cfg.room.clone(),
     }
 }
 
@@ -944,10 +1364,10 @@ async fn worker(
                 ),
             )
             .await?;
-            io_wait(aborted, 120, w.write_all(&buf)).await?;
-            io_wait(aborted, 30, w.flush()).await?;
+            io_wait(aborted, 30, w.write_all(&buf)).await?;
+            io_wait(aborted, 15, w.flush()).await?;
 
-            let (kind, payload) = io_wait(aborted, 120, read_frame(&mut r)).await?;
+            let (kind, payload) = io_wait(aborted, 30, read_frame(&mut r)).await?;
             let ack: ChunkAck = match kind {
                 K_CHUNK_ACK => serde_json::from_slice(&payload)?,
                 K_ERROR => anyhow::bail!("receiver error: {}", parse_error_payload(&payload)),

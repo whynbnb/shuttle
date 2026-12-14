@@ -34,6 +34,66 @@ void main() {
     expect(t.isSend, true);
   });
 
+  test('room message delete updates local history counts', () {
+    final state = AppState();
+    state.room = 'team';
+    final msg = RoomMessage(
+      id: 'm1',
+      room: 'team',
+      kind: 'text',
+      direction: 'receive',
+      senderId: 'peer',
+      senderName: 'Peer',
+      text: 'hello',
+      status: 'received',
+      at: 1,
+    );
+    state.roomMessages.add(msg);
+    expect(state.roomMessageCount, 1);
+    state.deleteRoomMessage(msg);
+    expect(state.roomMessageCount, 0);
+    expect(state.roomUnreadCount, 0);
+  });
+
+  test('RoomMessage and CoreConfig preserve chat room fields', () {
+    final msg = RoomMessage(
+      id: 'm1',
+      room: 'team',
+      kind: 'file',
+      direction: 'send',
+      senderId: 'me',
+      senderName: 'Laptop',
+      files: [RoomFileInfo(name: 'a.txt', size: 12, path: '/tmp/a.txt')],
+      status: 'waiting',
+      at: 1000,
+    );
+    final restored = RoomMessage.fromJson(msg.toJson());
+    expect(restored.id, 'm1');
+    expect(restored.room, 'team');
+    expect(restored.kind, 'file');
+    expect(restored.files.single.name, 'a.txt');
+    expect(restored.status, 'waiting');
+    final cfg = CoreConfig(
+      deviceName: 'Laptop',
+      downloadDir: '/tmp',
+      dataDir: '/tmp/data',
+      platform: 'macos',
+      room: 'team',
+    );
+    expect(cfg.toJson()['room'], 'team');
+    final p = PeerInfo.fromJson({
+      'id': 'p',
+      'name': 'Phone',
+      'platform': 'android',
+      'tcp_port': 1,
+      'addresses': ['127.0.0.1'],
+      'last_seen': 1,
+      'online': true,
+      'room': 'team',
+    });
+    expect(p.room, 'team');
+  });
+
   test('PeerInfo parses core JSON', () {
     final p = PeerInfo.fromJson({
       'id': 'abc',
@@ -49,24 +109,28 @@ void main() {
     expect(p.online, true);
   });
 
-  testWidgets('settings sheet can be closed with the close button', (tester) async {
+  testWidgets('settings sheet can be closed with the close button', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final state = AppState();
 
-    await tester.pumpWidget(MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: ElevatedButton(
-              onPressed: () => showSettingsSheet(context, state),
-              child: const Text('open'),
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showSettingsSheet(context, state),
+                child: const Text('open'),
+              ),
             ),
           ),
         ),
       ),
-    ));
+    );
 
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -77,24 +141,28 @@ void main() {
     expect(find.byIcon(Icons.close), findsNothing);
   });
 
-  testWidgets('settings sheet can be dismissed by tapping the scrim', (tester) async {
+  testWidgets('settings sheet can be dismissed by tapping the scrim', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final state = AppState();
 
-    await tester.pumpWidget(MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: ElevatedButton(
-              onPressed: () => showSettingsSheet(context, state),
-              child: const Text('open'),
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showSettingsSheet(context, state),
+                child: const Text('open'),
+              ),
             ),
           ),
         ),
       ),
-    ));
+    );
 
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

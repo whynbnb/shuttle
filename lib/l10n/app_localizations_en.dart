@@ -19,6 +19,52 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceName => 'Device name';
 
   @override
+  String get roomName => 'Room name';
+
+  @override
+  String get roomNameHint =>
+      'Devices with the same room name chat and share files together';
+
+  @override
+  String get chatRoom => 'Chat room';
+
+  @override
+  String roomTotalCount(int count) {
+    return '$count total';
+  }
+
+  @override
+  String roomUnreadCount(int count) {
+    return '$count unread';
+  }
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String roomOnlineMembers(int count) {
+    return '$count online in room';
+  }
+
+  @override
+  String get roomEmpty => 'No messages yet. Say hello!';
+
+  @override
+  String get roomInputHint => 'Message the room…';
+
+  @override
+  String get noRoomMembers => 'No one else is online in this room';
+
+  @override
+  String get roomSendFailed => 'Failed to send';
+
+  @override
+  String get waitingForPeer => 'Waiting for device to reconnect…';
+
+  @override
+  String get you => 'You';
+
+  @override
   String get downloadFolder => 'Download folder';
 
   @override

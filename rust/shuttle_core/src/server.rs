@@ -101,6 +101,7 @@ async fn our_endpoint(state: &Arc<AppState>) -> Endpoint {
         version: VERSION,
         tcp_port: cfg.tcp_port,
         discovery_port: cfg.discovery_port,
+        room: cfg.room.clone(),
     }
 }
 
@@ -196,6 +197,18 @@ async fn handle_control(
             .await;
             return Ok(());
         }
+        if msg.room.len() > 128 {
+            let _ = write_json(
+                &mut w,
+                K_DONE,
+                &Done {
+                    ok: false,
+                    err: "room name too long".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
         state::emit(
             &state,
             Event::Text {
@@ -208,7 +221,58 @@ async fn handle_control(
                     text: msg.text,
                     error: None,
                     at: now_ms(),
+                    room: msg.room,
                 },
+            },
+        );
+        let _ = write_json(
+            &mut w,
+            K_DONE,
+            &Done {
+                ok: true,
+                err: String::new(),
+            },
+        )
+        .await;
+        return Ok(());
+    }
+
+    if kind == K_ROOM_DELETE {
+        let del: RoomDelete = match serde_json::from_slice(&payload) {
+            Ok(d) => d,
+            Err(_) => {
+                let _ = write_json(
+                    &mut w,
+                    K_DONE,
+                    &Done {
+                        ok: false,
+                        err: "bad delete request".into(),
+                    },
+                )
+                .await;
+                return Ok(());
+            }
+        };
+        if del.id.trim().is_empty()
+            || del.id.len() > 128
+            || del.room.len() > 128
+        {
+            let _ = write_json(
+                &mut w,
+                K_DONE,
+                &Done {
+                    ok: false,
+                    err: "invalid delete request".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+        state::emit(
+            &state,
+            Event::RoomDelete {
+                room: del.room,
+                id: del.id,
             },
         );
         let _ = write_json(
@@ -398,6 +462,8 @@ async fn handle_control(
         error: None,
         started_at: now_ms(),
         finished_at: 0,
+        room: manifest.room.clone(),
+        room_msg_id: manifest.room_msg_id.clone(),
     };
     {
         state
@@ -606,6 +672,7 @@ async fn ask_user(
                 addresses: vec![peer_ip.to_string()],
                 last_seen: now_ms(),
                 online: true,
+                room: hello.room.clone(),
             },
             files,
             total_bytes: total,
@@ -912,6 +979,9 @@ fn validate_manifest(m: &Manifest) -> Result<(), String> {
     if m.transfer_id.trim().is_empty() || m.transfer_id.len() > 128 {
         return Err("invalid transfer id".into());
     }
+    if m.room.len() > 128 || m.room_msg_id.len() > 128 {
+        return Err("room metadata too long".into());
+    }
     if m.files.is_empty() {
         return Err("manifest has no files".into());
     }
@@ -1209,6 +1279,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         Arc::new(AppState {
             device_id: "test-device".into(),
+            data_dir: data_dir.to_path_buf(),
             config: RwLock::new(Config {
                 device_name: "Test".into(),
                 download_dir: download_dir.to_string_lossy().to_string(),
@@ -1218,7 +1289,9 @@ mod tests {
                 max_connections: 8,
                 data_dir: data_dir.to_string_lossy().to_string(),
                 platform: "linux".into(),
+                room: "shuttle".into(),
             }),
+            outbox: std::sync::Mutex::new(Vec::new()),
             peers: RwLock::new(HashMap::new()),
             transfers: RwLock::new(HashMap::new()),
             progress: RwLock::new(HashMap::new()),
@@ -1243,6 +1316,8 @@ mod tests {
                 quick: net::quick_hash(path).unwrap(),
             }],
             root_name: "files".into(),
+            room: String::new(),
+            room_msg_id: String::new(),
         }
     }
 
@@ -1259,6 +1334,8 @@ mod tests {
                 quick: "q".into(),
             }],
             root_name: String::new(),
+            room: String::new(),
+            room_msg_id: String::new(),
         };
         assert!(validate_manifest(&good).is_ok());
         let mut empty = good.clone();

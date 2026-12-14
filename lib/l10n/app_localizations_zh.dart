@@ -19,6 +19,51 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceName => '设备名称';
 
   @override
+  String get roomName => '房间名称';
+
+  @override
+  String get roomNameHint => '使用同一房间名称的设备可以互相聊天和传文件';
+
+  @override
+  String get chatRoom => '聊天室';
+
+  @override
+  String roomTotalCount(int count) {
+    return '共 $count 条';
+  }
+
+  @override
+  String roomUnreadCount(int count) {
+    return '$count 条未读';
+  }
+
+  @override
+  String get delete => '删除';
+
+  @override
+  String roomOnlineMembers(int count) {
+    return '房间内 $count 人在线';
+  }
+
+  @override
+  String get roomEmpty => '暂无消息，打个招呼吧';
+
+  @override
+  String get roomInputHint => '输入房间消息…';
+
+  @override
+  String get noRoomMembers => '聊天室暂无其他在线成员';
+
+  @override
+  String get roomSendFailed => '发送失败';
+
+  @override
+  String get waitingForPeer => '等待设备重连…';
+
+  @override
+  String get you => '我';
+
+  @override
   String get downloadFolder => '下载目录';
 
   @override

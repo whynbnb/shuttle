@@ -51,6 +51,8 @@ pub struct Config {
     pub data_dir: String,
     #[serde(default)]
     pub platform: String,
+    #[serde(default = "crate::protocol::default_room")]
+    pub room: String,
 }
 
 impl Default for Config {
@@ -72,6 +74,7 @@ impl Default for Config {
                 .to_string_lossy()
                 .to_string(),
             platform: std::env::consts::OS.to_string(),
+            room: crate::protocol::default_room(),
         }
     }
 }
@@ -105,6 +108,7 @@ pub struct PeerInfo {
     pub addresses: Vec<String>,
     pub last_seen: u64,
     pub online: bool,
+    pub room: String,
 }
 
 impl From<&Peer> for PeerInfo {
@@ -117,6 +121,7 @@ impl From<&Peer> for PeerInfo {
             addresses: p.addresses.clone(),
             last_seen: p.last_seen,
             online: p.online(),
+            room: p.endpoint.room.clone(),
         }
     }
 }
@@ -145,6 +150,9 @@ pub struct TransferInfo {
     pub error: Option<String>,
     pub started_at: u64,
     pub finished_at: u64,
+    /// Non-empty when this transfer belongs to a chat-room file message.
+    pub room: String,
+    pub room_msg_id: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -157,6 +165,20 @@ pub struct TextInfo {
     pub text: String,
     pub error: Option<String>,
     pub at: u64,
+    /// Non-empty when this text was sent to a chat room.
+    pub room: String,
+}
+
+/// A room file delivery job persisted so it survives app restarts and can be
+/// resumed after a temporary network disconnect.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct OutboxJob {
+    pub msg_id: String,
+    pub transfer_id: String,
+    pub target_id: String,
+    pub peer_name: String,
+    pub room: String,
+    pub paths: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -174,6 +196,8 @@ pub enum Event {
     /// Sent when an incoming prompt is no longer valid (user declined, timed
     /// out, or the sender vanished), so the UI can drop queued prompts.
     IncomingClosed { transfer_id: String },
+    /// Another room member deleted a chat history entry.
+    RoomDelete { room: String, id: String },
     Log { level: String, message: String },
 }
 
@@ -220,7 +244,9 @@ impl TransferProgress {
 
 pub struct AppState {
     pub device_id: String,
+    pub data_dir: PathBuf,
     pub config: RwLock<Config>,
+    pub outbox: std::sync::Mutex<Vec<OutboxJob>>,
     pub peers: RwLock<HashMap<String, Peer>>,
     pub transfers: RwLock<HashMap<String, TransferInfo>>,
     pub progress: RwLock<HashMap<String, Arc<TransferProgress>>>,
@@ -251,12 +277,63 @@ pub fn emit(state: &Arc<AppState>, ev: Event) {
     let _ = state.event_tx.send(ev);
 }
 
+pub fn outbox_path(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("room_outbox.json")
+}
+
+fn load_outbox(data_dir: &std::path::Path) -> Vec<OutboxJob> {
+    std::fs::read_to_string(outbox_path(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<OutboxJob>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn persist_outbox(data_dir: &std::path::Path, jobs: &[OutboxJob]) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let tmp = data_dir.join("room_outbox.json.tmp");
+    if let Ok(s) = serde_json::to_string(jobs) {
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(&tmp, outbox_path(data_dir));
+        }
+    }
+}
+
+pub fn outbox_upsert(state: &Arc<AppState>, job: OutboxJob) {
+    if let Ok(mut jobs) = state.outbox.lock() {
+        jobs.retain(|j| j.transfer_id != job.transfer_id);
+        jobs.push(job);
+        persist_outbox(&state.data_dir, &jobs);
+    }
+}
+
+pub fn outbox_remove(state: &Arc<AppState>, transfer_id: &str) {
+    if let Ok(mut jobs) = state.outbox.lock() {
+        let before = jobs.len();
+        jobs.retain(|j| j.transfer_id != transfer_id);
+        if jobs.len() != before {
+            persist_outbox(&state.data_dir, &jobs);
+        }
+    }
+}
+
+pub fn outbox_jobs(state: &Arc<AppState>) -> Vec<OutboxJob> {
+    state
+        .outbox
+        .lock()
+        .map(|jobs| jobs.clone())
+        .unwrap_or_default()
+}
+
 pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>) {
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
-    let device_id = load_or_create_identity(&cfg.data_path());
+    let data_dir = cfg.data_path();
+    let device_id = load_or_create_identity(&data_dir);
+    let outbox = load_outbox(&data_dir);
     let state = Arc::new(AppState {
         device_id,
+        data_dir,
         config: RwLock::new(cfg),
+        outbox: std::sync::Mutex::new(outbox),
         peers: RwLock::new(HashMap::new()),
         transfers: RwLock::new(HashMap::new()),
         progress: RwLock::new(HashMap::new()),
@@ -351,6 +428,7 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
                 || p.endpoint.tcp_port != ep.tcp_port
                 || p.endpoint.discovery_port != ep.discovery_port
                 || p.endpoint.version != ep.version
+                || p.endpoint.room != ep.room
             {
                 p.endpoint = ep;
                 changed = true;

@@ -61,6 +61,14 @@ class ShuttleCore {
   late final _SendDart _sendText = _lib.lookupFunction<_SendC, _SendDart>(
     'shuttle_send_text',
   );
+  late final _SendDart _sendRoomText = _lib.lookupFunction<_SendC, _SendDart>(
+    'shuttle_send_room_text',
+  );
+  late final _SendDart _sendRoomFiles = _lib.lookupFunction<_SendC, _SendDart>(
+    'shuttle_send_room_files',
+  );
+  late final _SendDart _deleteRoomMessage = _lib
+      .lookupFunction<_SendC, _SendDart>('shuttle_delete_room_message');
   late final _StrArgDart _cancel = _lib.lookupFunction<_StrArgC, _StrArgDart>(
     'shuttle_cancel',
   );
@@ -230,6 +238,34 @@ class ShuttleCore {
     final map = _takeJson(res);
     if (map != null && map['ok'] == true) return map['id'] as String?;
     return null;
+  }
+
+  String? sendRoomText(String room, String text) {
+    final payload = jsonEncode({'room': room, 'text': text});
+    final p = payload.toNativeUtf8();
+    final res = _sendRoomText(p);
+    malloc.free(p);
+    final map = _takeJson(res);
+    if (map != null && map['ok'] == true) return map['id'] as String?;
+    return null;
+  }
+
+  String? sendRoomFiles(String room, List<String> files) {
+    final payload = jsonEncode({'room': room, 'files': files});
+    final p = payload.toNativeUtf8();
+    final res = _sendRoomFiles(p);
+    malloc.free(p);
+    final map = _takeJson(res);
+    if (map != null && map['ok'] == true) return map['msgId'] as String?;
+    return null;
+  }
+
+  void deleteRoomMessage(String room, String msgId) {
+    final payload = jsonEncode({'room': room, 'msgId': msgId});
+    final p = payload.toNativeUtf8();
+    final res = _deleteRoomMessage(p);
+    malloc.free(p);
+    _takeJson(res);
   }
 
   void cancel(String transferId) {

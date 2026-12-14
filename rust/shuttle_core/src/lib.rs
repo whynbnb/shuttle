@@ -70,6 +70,26 @@ async fn start_all(
             }
         });
     }
+    // Resume room file deliveries that were still in flight when the app last
+    // exited / was killed. They wait for their target peer and resume chunks.
+    for job in state::outbox_jobs(&state) {
+        let st = state.clone();
+        spawn_tracked(async move {
+            if let Err(e) = sender::send_files_reliable(
+                st,
+                job.transfer_id,
+                job.target_id,
+                job.paths,
+                job.room,
+                job.msg_id,
+                job.peer_name,
+            )
+            .await
+            {
+                eprintln!("[shuttle] resume room send error: {e}");
+            }
+        });
+    }
     // Keep all child tasks alive together; aborting this supervisor drops the
     // JoinSet, which aborts every child task and releases all sockets.
     while let Some(res) = tasks.join_next().await {
@@ -165,6 +185,10 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
     cfg.platform = cfg.platform.trim().to_string();
     if cfg.platform.is_empty() {
         cfg.platform = std::env::consts::OS.to_string();
+    }
+    cfg.room = cfg.room.trim().to_string();
+    if cfg.room.is_empty() {
+        cfg.room = protocol::default_room();
     }
     cfg.max_connections = cfg.max_connections.clamp(1, 64);
 
@@ -281,6 +305,225 @@ pub extern "C" fn shuttle_send_text(payload_json: *const c_char) -> *mut c_char 
     to_c_string(serde_json::json!({ "ok": true, "id": id }).to_string())
 }
 
+/// Broadcast a text message to all online members of a chat room.
+/// `payload_json` = `{"room":"...","text":"..."}` -> `{"ok":true,"id":"..."}`.
+#[no_mangle]
+pub extern "C" fn shuttle_send_room_text(payload_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload_json) };
+    #[derive(serde::Deserialize)]
+    struct Req {
+        room: String,
+        text: String,
+    }
+    let req: Req = match serde_json::from_str(&json) {
+        Ok(r) => r,
+        Err(e) => {
+            return to_c_string(
+                serde_json::json!({ "ok": false, "error": format!("bad request: {}", e) }).to_string(),
+            )
+        }
+    };
+    let room = req.room.trim().to_string();
+    if room.is_empty() || room.len() > 128 {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "invalid room" }).to_string(),
+        );
+    }
+    if req.text.is_empty() {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "empty text" }).to_string(),
+        );
+    }
+    if req.text.len() > protocol::MAX_TEXT_BYTES {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "text too large" }).to_string(),
+        );
+    }
+    let Some(state) = state::state() else {
+        return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
+    };
+    let targets = {
+        let st = state.clone();
+        let room = room.clone();
+        rt().block_on(async move {
+            let peers = st.peers.read().await;
+            peers
+                .values()
+                .filter(|p| {
+                    p.online()
+                        && p.endpoint.device_id != st.device_id
+                        && p.endpoint.room == room
+                })
+                .map(|p| p.endpoint.device_id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    if targets.is_empty() {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "no online devices in room" }).to_string(),
+        );
+    }
+    let id = state::new_id();
+    let id_clone = id.clone();
+    spawn_tracked(async move {
+        if let Err(e) = sender::send_room_text(state, id_clone, room, req.text, targets).await {
+            eprintln!("[shuttle] send room text error: {e}");
+        }
+    });
+    to_c_string(serde_json::json!({ "ok": true, "id": id }).to_string())
+}
+
+/// Broadcast files to every device currently in a chat room. Delivery is
+/// reliable: each target gets its own resumable transfer with persistent
+/// outbox state.
+/// `payload_json` = `{"room":"...","files":[...]}` -> `{"ok":true,"msgId":"..."}`.
+#[no_mangle]
+pub extern "C" fn shuttle_send_room_files(payload_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload_json) };
+    #[derive(serde::Deserialize)]
+    struct Req {
+        room: String,
+        files: Vec<String>,
+    }
+    let req: Req = match serde_json::from_str(&json) {
+        Ok(r) => r,
+        Err(e) => {
+            return to_c_string(
+                serde_json::json!({ "ok": false, "error": format!("bad request: {}", e) }).to_string(),
+            )
+        }
+    };
+    let room = req.room.trim().to_string();
+    if room.is_empty() || room.len() > 128 {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "invalid room" }).to_string(),
+        );
+    }
+    if req.files.is_empty() {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "no files selected" }).to_string(),
+        );
+    }
+    let Some(state) = state::state() else {
+        return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
+    };
+    let targets = {
+        let st = state.clone();
+        let room = room.clone();
+        rt().block_on(async move {
+            let peers = st.peers.read().await;
+            peers
+                .values()
+                .filter(|p| {
+                    p.endpoint.device_id != st.device_id && p.endpoint.room == room
+                })
+                .map(|p| {
+                    (
+                        p.endpoint.device_id.clone(),
+                        p.endpoint.device_name.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    if targets.is_empty() {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "no devices in room" }).to_string(),
+        );
+    }
+    let msg_id = state::new_id();
+    for (target_id, peer_name) in targets {
+        let transfer_id = state::new_id();
+        state::outbox_upsert(
+            &state,
+            state::OutboxJob {
+                msg_id: msg_id.clone(),
+                transfer_id: transfer_id.clone(),
+                target_id: target_id.clone(),
+                peer_name: peer_name.clone(),
+                room: room.clone(),
+                paths: req.files.clone(),
+            },
+        );
+        let st = state.clone();
+        let paths = req.files.clone();
+        let room_clone = room.clone();
+        let msg_clone = msg_id.clone();
+        spawn_tracked(async move {
+            if let Err(e) = sender::send_files_reliable(
+                st,
+                transfer_id,
+                target_id,
+                paths,
+                room_clone,
+                msg_clone,
+                peer_name,
+            )
+            .await
+            {
+                eprintln!("[shuttle] room file send error: {e}");
+            }
+        });
+    }
+    to_c_string(serde_json::json!({ "ok": true, "msgId": msg_id }).to_string())
+}
+
+/// Delete a chat-room history entry and propagate the deletion to every
+/// currently online member of that room.
+/// `payload_json` = `{"room":"...","msgId":"..."}`.
+#[no_mangle]
+pub extern "C" fn shuttle_delete_room_message(payload_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload_json) };
+    #[derive(serde::Deserialize)]
+    struct Req {
+        room: String,
+        #[serde(rename = "msgId")]
+        msg_id: String,
+    }
+    let req: Req = match serde_json::from_str(&json) {
+        Ok(r) => r,
+        Err(e) => {
+            return to_c_string(
+                serde_json::json!({ "ok": false, "error": format!("bad request: {}", e) }).to_string(),
+            )
+        }
+    };
+    let room = req.room.trim().to_string();
+    let msg_id = req.msg_id.trim().to_string();
+    if room.is_empty() || msg_id.is_empty() || room.len() > 128 || msg_id.len() > 128 {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "invalid delete request" }).to_string(),
+        );
+    }
+    let Some(state) = state::state() else {
+        return to_c_string(serde_json::json!({ "ok": false, "error": "core not started" }).to_string());
+    };
+    let targets = {
+        let st = state.clone();
+        let room = room.clone();
+        rt().block_on(async move {
+            let peers = st.peers.read().await;
+            peers
+                .values()
+                .filter(|p| {
+                    p.online()
+                        && p.endpoint.device_id != st.device_id
+                        && p.endpoint.room == room
+                })
+                .map(|p| p.endpoint.device_id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    if !targets.is_empty() {
+        spawn_tracked(async move {
+            if let Err(e) = sender::send_room_delete(state, room, msg_id, targets).await {
+                eprintln!("[shuttle] send room delete error: {e}");
+            }
+        });
+    }
+    to_c_string(serde_json::json!({ "ok": true }).to_string())
+}
+
 #[no_mangle]
 pub extern "C" fn shuttle_cancel(transfer_id: *const c_char) -> i32 {
     let id = unsafe { cstr_to_string(transfer_id) };
@@ -342,7 +585,8 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
     let Some(state) = state::state() else { return -1 };
     let name = new_cfg.device_name.trim().to_string();
     let dir = new_cfg.download_dir.trim().to_string();
-    if name.is_empty() || dir.is_empty() {
+    let room = new_cfg.room.trim().to_string();
+    if name.is_empty() || dir.is_empty() || room.is_empty() {
         return -1;
     }
     rt().block_on(async {
@@ -352,6 +596,7 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
             cfg.download_dir = dir;
             cfg.auto_accept = new_cfg.auto_accept;
             cfg.max_connections = new_cfg.max_connections.clamp(1, 64);
+            cfg.room = room;
             // tcp_port / discovery_port stay bound to the sockets opened at
             // startup, so changing them here would desynchronize listeners.
         }

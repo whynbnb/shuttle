@@ -15,6 +15,7 @@ pub const K_CHUNK: u8 = 9;
 pub const K_CHUNK_ACK: u8 = 10;
 pub const K_CANCEL: u8 = 11;
 pub const K_TEXT: u8 = 12;
+pub const K_ROOM_DELETE: u8 = 13;
 
 pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
 /// Maximum size of a single text/clipboard message (UTF-8 bytes).
@@ -30,10 +31,16 @@ pub struct Endpoint {
     pub tcp_port: u16,
     #[serde(default = "default_discovery_port")]
     pub discovery_port: u16,
+    #[serde(default = "default_room")]
+    pub room: String,
 }
 
 pub fn default_discovery_port() -> u16 {
     crate::state::DISCOVERY_PORT
+}
+
+pub fn default_room() -> String {
+    "shuttle".to_string()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -52,6 +59,10 @@ pub struct Manifest {
     pub files: Vec<FileMeta>,
     #[serde(default)]
     pub root_name: String,
+    #[serde(default)]
+    pub room: String,
+    #[serde(default)]
+    pub room_msg_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -99,6 +110,14 @@ pub struct Complete {
 pub struct TextMessage {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub room: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RoomDelete {
+    pub room: String,
+    pub id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -127,4 +146,6 @@ pub struct Announce {
     pub discovery_port: u16,
     #[serde(default)]
     pub reply: bool,
+    #[serde(default = "default_room")]
+    pub room: String,
 }

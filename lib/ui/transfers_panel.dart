@@ -115,6 +115,8 @@ class _TransferCard extends StatelessWidget {
       subtitle = l10n.cancelled;
     } else if (transfer.isError) {
       subtitle = transfer.error ?? l10n.transferFailed;
+    } else if (transfer.status == 'waiting') {
+      subtitle = l10n.waitingForPeer;
     } else if (transfer.isDone) {
       subtitle = l10n.completedSize(formatBytes(transfer.totalBytes));
     } else {

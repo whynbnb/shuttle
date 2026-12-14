@@ -7,6 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import 'actions.dart';
 import 'brand.dart';
+import 'chat_room_page.dart';
 import 'device_card.dart';
 import 'settings_sheet.dart';
 import 'text_panel.dart';
@@ -143,6 +144,21 @@ class _HomePageState extends State<HomePage> {
         ),
         actions: [
           IconButton(
+            tooltip: _chatRoomTooltip(context, state),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ChatRoomPage(state: state),
+              ),
+            ),
+            icon: Badge(
+              isLabelVisible: state.roomUnreadCount > 0,
+              label: Text(
+                state.roomUnreadCount > 99 ? '99+' : '${state.roomUnreadCount}',
+              ),
+              child: const Icon(Icons.forum_outlined),
+            ),
+          ),
+          IconButton(
             tooltip: AppLocalizations.of(context).settingsTooltip,
             onPressed: () => showSettingsSheet(context, state),
             icon: const Icon(Icons.settings_outlined),
@@ -260,6 +276,45 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+String _chatRoomTooltip(BuildContext context, AppState state) {
+  final l10n = AppLocalizations.of(context);
+  final total = l10n.roomTotalCount(state.roomMessageCount);
+  final unread = state.roomUnreadCount;
+  return unread > 0
+      ? '${l10n.chatRoom} · $total · ${l10n.roomUnreadCount(unread)}'
+      : '${l10n.chatRoom} · $total';
+}
+
+class _CountChip extends StatelessWidget {
+  final String text;
+  final bool highlight;
+  const _CountChip({required this.text, this.highlight = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: highlight
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: highlight
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant,
+          fontWeight: highlight ? FontWeight.w600 : null,
+        ),
+      ),
+    );
+  }
+}
+
 /// Rounded card that highlights this device and the discovery status.
 class _StatusCard extends StatelessWidget {
   final AppState state;
@@ -306,7 +361,46 @@ class _StatusCard extends StatelessWidget {
                     children: [
                       _Pill(text: AppLocalizations.of(context).thisDevice),
                       _Pill(text: platformLabel(state.platform)),
+                      _Pill(text: state.room),
                     ],
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChatRoomPage(state: state),
+                      ),
+                    ),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.forum_outlined, size: 17),
+                            const SizedBox(width: 6),
+                            Text(AppLocalizations.of(context).chatRoom),
+                          ],
+                        ),
+                        _CountChip(
+                          text: AppLocalizations.of(context)
+                              .roomTotalCount(state.roomMessageCount),
+                        ),
+                        if (state.roomUnreadCount > 0)
+                          _CountChip(
+                            text: AppLocalizations.of(context)
+                                .roomUnreadCount(state.roomUnreadCount),
+                            highlight: true,
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),

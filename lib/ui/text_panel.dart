@@ -17,7 +17,7 @@ class TextPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    final texts = state.texts;
+    final texts = state.texts.where((t) => t.room.isEmpty).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
