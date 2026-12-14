@@ -69,6 +69,7 @@ class AppState extends ChangeNotifier {
   Timer? _roomPersistTimer;
   Timer? _transferPersistTimer;
   final Map<String, List<String>> _transferSources = {};
+  final Set<String> _pausedTransfers = {};
 
   /// Trusted peer device IDs mapped to their last known display name.
   final Map<String, String> trustedDevices = {};
@@ -543,6 +544,71 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       // Persistence is best effort.
     }
+  }
+
+  bool isTransferPaused(String transferId) =>
+      _pausedTransfers.contains(transferId);
+
+  bool isTransferPausable(String transferId) {
+    final t = transfers.where((x) => x.id == transferId).toList();
+    if (t.isEmpty) return false;
+    final tr = t.first;
+    final paths = _transferSources[transferId];
+    return tr.isSend &&
+        tr.room.isEmpty &&
+        tr.isActive &&
+        paths != null &&
+        paths.isNotEmpty;
+  }
+
+  /// Pause a direct outgoing transfer. This cancels the active sockets but
+  /// keeps the source paths; resuming starts a new transfer whose manifest
+  /// matches the receiver's persisted chunk bitmap, so already-sent chunks are
+  /// skipped and the transfer continues where it left off.
+  bool pauseTransfer(String transferId) {
+    final t = transfers.where((x) => x.id == transferId).toList();
+    if (t.isEmpty) return false;
+    final tr = t.first;
+    final paths = _transferSources[transferId];
+    if (!tr.isSend ||
+        tr.room.isNotEmpty ||
+        !tr.isActive ||
+        paths == null ||
+        paths.isEmpty) {
+      return false;
+    }
+    _core?.cancel(transferId);
+    _pausedTransfers.add(transferId);
+    notifyListeners();
+    return true;
+  }
+
+  bool resumePausedTransfer(String transferId) {
+    if (!_pausedTransfers.contains(transferId)) return false;
+    final t = transfers.where((x) => x.id == transferId).toList();
+    final paths = _transferSources[transferId];
+    if (t.isEmpty || paths == null || paths.isEmpty) {
+      _pausedTransfers.remove(transferId);
+      notifyListeners();
+      return false;
+    }
+    final tr = t.first;
+    final id = _core?.send(tr.peerId, paths);
+    if (id == null) {
+      logs.insert(
+        0,
+        LogEntry('error', 'Failed to resume transfer to ${tr.peerId}'),
+      );
+      notifyListeners();
+      return false;
+    }
+    _pausedTransfers.remove(transferId);
+    transfers.removeWhere((x) => x.id == transferId);
+    _transferSources.remove(transferId);
+    _transferSources[id] = List<String>.from(paths);
+    _schedulePersistTransferHistory();
+    notifyListeners();
+    return true;
   }
 
   bool canRetryTransfer(String transferId) {

@@ -117,8 +117,11 @@ class _TransferCard extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final sending = transfer.isSend;
 
+    final paused = state.isTransferPaused(transfer.id);
     final String subtitle;
-    if (transfer.status == 'cancelled') {
+    if (paused) {
+      subtitle = l10n.paused;
+    } else if (transfer.status == 'cancelled') {
       subtitle = l10n.cancelled;
     } else if (transfer.isError) {
       subtitle = transfer.error == 'interrupted'
@@ -189,13 +192,27 @@ class _TransferCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (transfer.isActive)
+                if (paused)
+                  IconButton(
+                    tooltip: l10n.resume,
+                    onPressed: () => state.resumePausedTransfer(transfer.id),
+                    icon: const Icon(Icons.play_arrow, size: 20),
+                  )
+                else if (transfer.isActive) ...[
+                  if (sending &&
+                      transfer.room.isEmpty &&
+                      state.isTransferPausable(transfer.id))
+                    IconButton(
+                      tooltip: l10n.pause,
+                      onPressed: () => state.pauseTransfer(transfer.id),
+                      icon: const Icon(Icons.pause, size: 20),
+                    ),
                   IconButton(
                     tooltip: l10n.cancel,
                     onPressed: () => state.cancel(transfer.id),
                     icon: const Icon(Icons.close, size: 20),
-                  )
-                else if (transfer.isDone && !sending) ...[
+                  ),
+                ] else if (transfer.isDone && !sending) ...[
                   if (transfer.files.length == 1 &&
                       transfer.files.first.path.isNotEmpty)
                     IconButton(
@@ -221,7 +238,7 @@ class _TransferCard extends StatelessWidget {
                   const SizedBox(width: 8),
               ],
             ),
-            if (!transfer.isError) ...[
+            if (!transfer.isError && !paused) ...[
               const SizedBox(height: 10),
               LinearProgressIndicator(
                 value: transfer.progress,

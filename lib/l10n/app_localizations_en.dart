@@ -384,4 +384,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomCleared => 'Chat history cleared';
+
+  @override
+  String get pause => 'Pause';
+
+  @override
+  String get resume => 'Resume';
+
+  @override
+  String get paused => 'Paused';
 }

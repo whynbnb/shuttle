@@ -373,4 +373,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomCleared => '聊天记录已清空';
+
+  @override
+  String get pause => '暂停';
+
+  @override
+  String get resume => '继续';
+
+  @override
+  String get paused => '已暂停';
 }

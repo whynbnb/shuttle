@@ -123,5 +123,9 @@
   "@roomExported": { "placeholders": { "path": { "type": "String" } } },
   "roomClearConfirmTitle": "清空聊天记录？",
   "roomClearConfirmBody": "将删除本房间的本机记录，并同步删除在线成员中的对应记录。",
-  "roomCleared": "聊天记录已清空"
+  "roomCleared": "聊天记录已清空",
+
+  "pause": "暂停",
+  "resume": "继续",
+  "paused": "已暂停"
 }

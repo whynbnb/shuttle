@@ -160,5 +160,9 @@
   "@roomExported": { "placeholders": { "path": { "type": "String" } } },
   "roomClearConfirmTitle": "Clear chat history?",
   "roomClearConfirmBody": "This removes local room history and syncs the deletion to online room members.",
-  "roomCleared": "Chat history cleared"
+  "roomCleared": "Chat history cleared",
+
+  "pause": "Pause",
+  "resume": "Resume",
+  "paused": "Paused"
 }
