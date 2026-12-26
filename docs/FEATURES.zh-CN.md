@@ -69,6 +69,29 @@
   接收端按消息 ID 对文本幂等去重。
 - 可在聊天菜单中将房间历史导出为文本文件或清空。
 
+## 独立隔离的 LocalSend 兼容模式
+
+- **独立页面**：可从桌面侧边栏或移动端顶栏打开。它运行独立的 Rust 运行时、
+  socket 与状态，与 Shuttle 自身的设备发现、对端、聊天室、历史记录和设置完全隔离。
+- **随页面关闭而停止**：关闭页面会取消 LocalSend 任务、停止 HTTPS 服务与 UDP 发现、
+  中止活动传输、清理未完成的临时文件并释放端口。关闭后不会再有任何 LocalSend 相关
+  服务或监听残留。
+- **协议兼容（基础文件传输）**：实现 LocalSend v2 的基础能力，便于在需要时与
+  LocalSend 设备互传文件：
+  - 监听 `53317` 端口的 HTTPS，使用保存在 `data_dir/localsend_compat` 的持久化
+    自签名证书及其大写 SHA-256 指纹；
+  - 连接 LocalSend 服务时提供 mTLS 客户端证书，已知对端指纹时校验服务端证书；
+  - 在 `224.0.0.167:53317` 发送 UDP 组播公告，并通过 HTTP
+    `POST /api/localsend/v2/register` 发现设备（兼容旧版 UDP 回复回退）；
+  - 实现 `GET /api/localsend/v2/info`、`POST /api/localsend/v2/register`、
+    `POST /api/localsend/v2/prepare-upload`、`POST /api/localsend/v2/upload` 与
+    `POST /api/localsend/v2/cancel`；
+  - 支持最多 4 个文件并行上传、1 MiB 流式缓冲、入站请求接收/拒绝确认、手动填写
+    地址添加设备以及防路径穿越的安全重命名。
+- **范围**：该隔离模式仅实现基础文件传输（不支持聊天、文件夹、PIN、下载 API 或
+  WebRTC）。若官方 LocalSend 应用已占用本机 `53317` 端口，打开此页面会显示端口
+  绑定错误，而不会干扰对方。
+
 ## 安全与传输加密
 
 - 新版本声明可选的 `e2ee` 能力，在明文 `K_HELLO` / `K_HELLO_ACK` 握手中交换临时

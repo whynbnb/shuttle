@@ -1033,6 +1033,252 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Added {count} address(es)'**
   String pairAdded(int count);
+
+  /// No description provided for @localsendTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'LocalSend compatibility'**
+  String get localsendTitle;
+
+  /// No description provided for @localsendOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'LocalSend compatibility'**
+  String get localsendOpen;
+
+  /// No description provided for @localsendDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Isolated LocalSend v2 basic file transfer mode. It runs only while this page is open; closing the page stops its server, discovery and transfers completely.'**
+  String get localsendDescription;
+
+  /// No description provided for @localsendIsolationNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Independent from Shuttle: Shuttle peers, chat rooms, history and settings are neither shared nor modified.'**
+  String get localsendIsolationNote;
+
+  /// No description provided for @localsendRunningOnPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Running · port {port}'**
+  String localsendRunningOnPort(int port);
+
+  /// No description provided for @localsendStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get localsendStopped;
+
+  /// No description provided for @localsendStarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting…'**
+  String get localsendStarting;
+
+  /// No description provided for @localsendStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start LocalSend compatibility'**
+  String get localsendStartFailed;
+
+  /// No description provided for @localsendRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get localsendRetry;
+
+  /// No description provided for @localsendFingerprint.
+  ///
+  /// In en, this message translates to:
+  /// **'Fingerprint'**
+  String get localsendFingerprint;
+
+  /// No description provided for @localsendDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'LocalSend devices'**
+  String get localsendDevices;
+
+  /// No description provided for @localsendDevicesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Basic file transfer with LocalSend v2 devices on the same LAN.'**
+  String get localsendDevicesHint;
+
+  /// No description provided for @localsendNoDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No LocalSend devices found'**
+  String get localsendNoDevices;
+
+  /// No description provided for @localsendNoDevicesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open LocalSend on another device on the same network, or add its address manually.'**
+  String get localsendNoDevicesHint;
+
+  /// No description provided for @localsendAddByAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Add by address'**
+  String get localsendAddByAddress;
+
+  /// No description provided for @localsendAddressHint.
+  ///
+  /// In en, this message translates to:
+  /// **'IP address or host'**
+  String get localsendAddressHint;
+
+  /// No description provided for @localsendAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get localsendAdd;
+
+  /// No description provided for @localsendInvalidAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid address'**
+  String get localsendInvalidAddress;
+
+  /// No description provided for @localsendAddedAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for {address}'**
+  String localsendAddedAddress(String address);
+
+  /// No description provided for @localsendSendFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Send files'**
+  String get localsendSendFiles;
+
+  /// No description provided for @localsendSendFilesTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Send files to {name}'**
+  String localsendSendFilesTo(String name);
+
+  /// No description provided for @localsendNoFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'No files selected'**
+  String get localsendNoFiles;
+
+  /// No description provided for @localsendSendingTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending {count} file(s) to {name}'**
+  String localsendSendingTo(int count, String name);
+
+  /// No description provided for @localsendSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start transfer: {error}'**
+  String localsendSendFailed(String error);
+
+  /// No description provided for @localsendIncoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming LocalSend request'**
+  String get localsendIncoming;
+
+  /// No description provided for @localsendIncomingFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} wants to send {count} file(s) ({size})'**
+  String localsendIncomingFrom(String name, int count, String size);
+
+  /// No description provided for @localsendIncomingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Files will be saved to {dir}'**
+  String localsendIncomingHint(String dir);
+
+  /// No description provided for @localsendAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept'**
+  String get localsendAccept;
+
+  /// No description provided for @localsendDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline'**
+  String get localsendDecline;
+
+  /// No description provided for @localsendTransfers.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfers'**
+  String get localsendTransfers;
+
+  /// No description provided for @localsendNoTransfers.
+  ///
+  /// In en, this message translates to:
+  /// **'No LocalSend transfers'**
+  String get localsendNoTransfers;
+
+  /// No description provided for @localsendNoTransfersHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Files sent or received in this LocalSend session appear here.'**
+  String get localsendNoTransfersHint;
+
+  /// No description provided for @localsendSentTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name}'**
+  String localsendSentTo(String name);
+
+  /// No description provided for @localsendReceivedFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Received from {name}'**
+  String localsendReceivedFrom(String name);
+
+  /// No description provided for @localsendStatusWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting'**
+  String get localsendStatusWaiting;
+
+  /// No description provided for @localsendStatusActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Transferring'**
+  String get localsendStatusActive;
+
+  /// No description provided for @localsendStatusCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get localsendStatusCompleted;
+
+  /// No description provided for @localsendStatusCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get localsendStatusCancelled;
+
+  /// No description provided for @localsendStatusFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed: {error}'**
+  String localsendStatusFailed(String error);
+
+  /// No description provided for @localsendCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get localsendCancel;
+
+  /// No description provided for @localsendActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Action failed: {error}'**
+  String localsendActionFailed(String error);
 }
 
 class _AppLocalizationsDelegate

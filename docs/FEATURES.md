@@ -93,6 +93,34 @@ See also: [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) ·
   Receivers dedupe texts by message ID.
 - Export the room history to a text file or clear it from the chat menu.
 
+## Isolated LocalSend compatibility mode
+
+- **Separate page:** opened from the desktop sidebar or mobile top bar. It runs
+  a dedicated Rust runtime, sockets and state that are completely independent
+  from Shuttle's own discovery, peers, chat rooms, history and settings.
+- **Stops with the page:** closing the page cancels the LocalSend tasks, stops
+  the HTTPS server and UDP discovery, aborts active transfers, deletes partial
+  temp files and releases the ports. Nothing LocalSend-related remains active
+  or listening after the page is closed.
+- **Protocol compatibility (basic file transfer):** implements the LocalSend
+  v2 basics so Shuttle can exchange files with LocalSend devices when needed:
+  - HTTPS on port `53317` with a persistent self-signed certificate stored in
+    `data_dir/localsend_compat` and its uppercase SHA-256 fingerprint;
+  - mTLS client certificates for talking to LocalSend servers, server
+    certificate pinning when a peer fingerprint is known;
+  - UDP multicast announcements on `224.0.0.167:53317` with HTTP
+    `POST /api/localsend/v2/register` discovery (legacy UDP reply fallback);
+  - `GET /api/localsend/v2/info`, `POST /api/localsend/v2/register`,
+    `POST /api/localsend/v2/prepare-upload`, `POST /api/localsend/v2/upload`
+    and `POST /api/localsend/v2/cancel`;
+  - parallel uploads (up to 4 files at once) with 1 MiB streaming buffers,
+    accept/decline prompt for incoming requests, manual add-by-address and
+    safe unique file names.
+- **Scope:** only basic file transfer is implemented in this isolated mode
+  (no chats, folders, PIN, download API or WebRTC). If the official LocalSend
+  app is already using port `53317` on the same device, opening this page shows
+  a bind error instead of interfering with it.
+
 ## Security and transport encryption
 
 - New builds advertise the optional `e2ee` capability and perform an ephemeral

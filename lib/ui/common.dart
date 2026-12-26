@@ -8,6 +8,7 @@ SnackBar buildToast(BuildContext context, String message) {
   final wide = MediaQuery.sizeOf(context).width >= 720;
   return SnackBar(
     width: wide ? 460 : null,
+    behavior: wide ? SnackBarBehavior.floating : null,
     content: Text(message, maxLines: 3, overflow: TextOverflow.ellipsis),
   );
 }

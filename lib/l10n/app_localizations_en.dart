@@ -546,4 +546,154 @@ class AppLocalizationsEn extends AppLocalizations {
   String pairAdded(int count) {
     return 'Added $count address(es)';
   }
+
+  @override
+  String get localsendTitle => 'LocalSend compatibility';
+
+  @override
+  String get localsendOpen => 'LocalSend compatibility';
+
+  @override
+  String get localsendDescription =>
+      'Isolated LocalSend v2 basic file transfer mode. It runs only while this page is open; closing the page stops its server, discovery and transfers completely.';
+
+  @override
+  String get localsendIsolationNote =>
+      'Independent from Shuttle: Shuttle peers, chat rooms, history and settings are neither shared nor modified.';
+
+  @override
+  String localsendRunningOnPort(int port) {
+    return 'Running · port $port';
+  }
+
+  @override
+  String get localsendStopped => 'Stopped';
+
+  @override
+  String get localsendStarting => 'Starting…';
+
+  @override
+  String get localsendStartFailed => 'Could not start LocalSend compatibility';
+
+  @override
+  String get localsendRetry => 'Retry';
+
+  @override
+  String get localsendFingerprint => 'Fingerprint';
+
+  @override
+  String get localsendDevices => 'LocalSend devices';
+
+  @override
+  String get localsendDevicesHint =>
+      'Basic file transfer with LocalSend v2 devices on the same LAN.';
+
+  @override
+  String get localsendNoDevices => 'No LocalSend devices found';
+
+  @override
+  String get localsendNoDevicesHint =>
+      'Open LocalSend on another device on the same network, or add its address manually.';
+
+  @override
+  String get localsendAddByAddress => 'Add by address';
+
+  @override
+  String get localsendAddressHint => 'IP address or host';
+
+  @override
+  String get localsendAdd => 'Add';
+
+  @override
+  String get localsendInvalidAddress => 'Enter a valid address';
+
+  @override
+  String localsendAddedAddress(String address) {
+    return 'Looking for $address';
+  }
+
+  @override
+  String get localsendSendFiles => 'Send files';
+
+  @override
+  String localsendSendFilesTo(String name) {
+    return 'Send files to $name';
+  }
+
+  @override
+  String get localsendNoFiles => 'No files selected';
+
+  @override
+  String localsendSendingTo(int count, String name) {
+    return 'Sending $count file(s) to $name';
+  }
+
+  @override
+  String localsendSendFailed(String error) {
+    return 'Could not start transfer: $error';
+  }
+
+  @override
+  String get localsendIncoming => 'Incoming LocalSend request';
+
+  @override
+  String localsendIncomingFrom(String name, int count, String size) {
+    return '$name wants to send $count file(s) ($size)';
+  }
+
+  @override
+  String localsendIncomingHint(String dir) {
+    return 'Files will be saved to $dir';
+  }
+
+  @override
+  String get localsendAccept => 'Accept';
+
+  @override
+  String get localsendDecline => 'Decline';
+
+  @override
+  String get localsendTransfers => 'Transfers';
+
+  @override
+  String get localsendNoTransfers => 'No LocalSend transfers';
+
+  @override
+  String get localsendNoTransfersHint =>
+      'Files sent or received in this LocalSend session appear here.';
+
+  @override
+  String localsendSentTo(String name) {
+    return 'Sent to $name';
+  }
+
+  @override
+  String localsendReceivedFrom(String name) {
+    return 'Received from $name';
+  }
+
+  @override
+  String get localsendStatusWaiting => 'Waiting';
+
+  @override
+  String get localsendStatusActive => 'Transferring';
+
+  @override
+  String get localsendStatusCompleted => 'Completed';
+
+  @override
+  String get localsendStatusCancelled => 'Cancelled';
+
+  @override
+  String localsendStatusFailed(String error) {
+    return 'Failed: $error';
+  }
+
+  @override
+  String get localsendCancel => 'Cancel';
+
+  @override
+  String localsendActionFailed(String error) {
+    return 'Action failed: $error';
+  }
 }

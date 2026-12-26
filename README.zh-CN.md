@@ -25,6 +25,8 @@ Shuttle（齐达）是一个类似 LocalSend 的局域网文件传输与聊天�
   界面语言支持跟随系统 / 中文 / English。
 - **后台与安全** —— Android 前台服务保障后台传输；可选 X25519 / HKDF-SHA256 /
   AES-256-GCM 传输加密草案。
+- **LocalSend 兼容** —— 独立隔离的 Rust LocalSend v2 基础文件传输页面，仅页面打开时运行，
+  关闭后彻底停止。
 
 ## 快速开始
 

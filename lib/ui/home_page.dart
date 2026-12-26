@@ -8,11 +8,13 @@ import 'package:provider/provider.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import '../state/localsend_controller.dart';
 import 'about_dialog.dart';
 import 'brand.dart';
 import 'chat_room_page.dart';
 import 'common.dart';
 import 'devices_page.dart';
+import 'localsend_page.dart';
 import 'pairing_dialog.dart';
 import 'settings_sheet.dart';
 import 'text_panel.dart';
@@ -197,6 +199,25 @@ class _HomePageState extends State<HomePage> {
     setState(() => _tab = tab);
   }
 
+  Future<void> _openLocalSendCompat() async {
+    final state = context.read<AppState>();
+    final platform = state.platform;
+    final mobile = platform == 'android' || platform == 'ios';
+    final config = LocalSendConfig(
+      alias: state.deviceName.trim(),
+      dataDir: state.dataDir,
+      downloadDir: state.downloadDir,
+      platform: platform,
+      deviceType: mobile ? 'mobile' : 'desktop',
+      deviceModel: platformLabel(platform),
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LocalSendCompatPage(config: config),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -226,6 +247,7 @@ class _HomePageState extends State<HomePage> {
                           onPair: () => showPairingDialog(context, state),
                           onSettings: () => showSettingsSheet(context, state),
                           onAbout: () => showShuttleAboutDialog(context),
+                          onLocalSend: _openLocalSendCompat,
                         ),
                         const VerticalDivider(width: 1),
                         Expanded(child: _buildPages(state)),
@@ -272,6 +294,11 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       actions: [
+        IconButton(
+          tooltip: l10n.localsendOpen,
+          onPressed: _openLocalSendCompat,
+          icon: const Icon(Icons.sync_alt_rounded),
+        ),
         IconButton(
           tooltip: l10n.pairDevices,
           onPressed: () => showPairingDialog(context, state),
@@ -460,6 +487,7 @@ class _Sidebar extends StatelessWidget {
   final VoidCallback onPair;
   final VoidCallback onSettings;
   final VoidCallback onAbout;
+  final VoidCallback onLocalSend;
 
   const _Sidebar({
     required this.state,
@@ -469,6 +497,7 @@ class _Sidebar extends StatelessWidget {
     required this.onPair,
     required this.onSettings,
     required this.onAbout,
+    required this.onLocalSend,
   });
 
   @override
@@ -626,6 +655,11 @@ class _Sidebar extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       TextButton.icon(
+                        onPressed: onLocalSend,
+                        icon: const Icon(Icons.sync_alt_rounded, size: 18),
+                        label: Text(l10n.localsendOpen),
+                      ),
+                      TextButton.icon(
                         onPressed: onSettings,
                         icon: const Icon(Icons.settings_outlined, size: 18),
                         label: Text(l10n.settings),
@@ -643,6 +677,11 @@ class _Sidebar extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Column(
                     children: [
+                      IconButton(
+                        tooltip: l10n.localsendOpen,
+                        onPressed: onLocalSend,
+                        icon: const Icon(Icons.sync_alt_rounded),
+                      ),
                       IconButton(
                         tooltip: l10n.pairDevices,
                         onPressed: onPair,

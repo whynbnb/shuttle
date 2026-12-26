@@ -1,6 +1,7 @@
 mod crypto;
 mod discovery;
 mod hash;
+mod localsend;
 mod net;
 mod protocol;
 mod sender;
@@ -149,6 +150,50 @@ fn stop_internal(clear_cb: bool) {
     if clear_cb {
         state::clear_event_cb();
     }
+}
+
+// ---------------------------------------------------------------------------
+// LocalSend compatibility FFI (isolated from the main Shuttle core)
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn localsend_open(config_json: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(config_json) };
+    to_c_string(localsend::api_open(&json))
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_close() {
+    localsend::api_close();
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_poll() -> *mut c_char {
+    to_c_string(localsend::api_poll())
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_send(payload: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload) };
+    to_c_string(localsend::api_send(&json))
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_respond(payload: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload) };
+    to_c_string(localsend::api_respond(&json))
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_cancel(payload: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload) };
+    to_c_string(localsend::api_cancel(&json))
+}
+
+#[no_mangle]
+pub extern "C" fn localsend_add_peer(payload: *const c_char) -> *mut c_char {
+    let json = unsafe { cstr_to_string(payload) };
+    to_c_string(localsend::api_add_peer(&json))
 }
 
 /// Register the Dart event callback. `cb` is the native function pointer

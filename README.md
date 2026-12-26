@@ -29,6 +29,9 @@ a cloud account or internet connection.
   arm64-v8a APK; System / 中文 / English UI.
 - **Security & background** — Android foreground service for background
   transfers and optional draft E2EE (X25519 / HKDF-SHA256 / AES-256-GCM).
+- **LocalSend compatibility** — an isolated LocalSend v2 basic file transfer
+  page in Rust that runs only while the page is open and stops completely when
+  closed.
 
 ## Quick start
 

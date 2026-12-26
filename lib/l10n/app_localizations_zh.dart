@@ -527,4 +527,151 @@ class AppLocalizationsZh extends AppLocalizations {
   String pairAdded(int count) {
     return '已添加 $count 个地址';
   }
+
+  @override
+  String get localsendTitle => 'LocalSend 兼容';
+
+  @override
+  String get localsendOpen => 'LocalSend 兼容';
+
+  @override
+  String get localsendDescription =>
+      '独立隔离的 LocalSend v2 基础文件传输模式。仅在打开此页面时运行；关闭页面后会立即停止服务、设备发现与传输。';
+
+  @override
+  String get localsendIsolationNote =>
+      '与 Shuttle 完全独立：不会共享或修改 Shuttle 的设备、聊天室、历史记录与设置。';
+
+  @override
+  String localsendRunningOnPort(int port) {
+    return '运行中 · 端口 $port';
+  }
+
+  @override
+  String get localsendStopped => '已停止';
+
+  @override
+  String get localsendStarting => '正在启动…';
+
+  @override
+  String get localsendStartFailed => '无法启动 LocalSend 兼容模式';
+
+  @override
+  String get localsendRetry => '重试';
+
+  @override
+  String get localsendFingerprint => '指纹';
+
+  @override
+  String get localsendDevices => 'LocalSend 设备';
+
+  @override
+  String get localsendDevicesHint => '与同一局域网内的 LocalSend v2 设备进行基础文件传输。';
+
+  @override
+  String get localsendNoDevices => '未发现 LocalSend 设备';
+
+  @override
+  String get localsendNoDevicesHint => '请在同一网络的其他设备上打开 LocalSend，或手动添加其地址。';
+
+  @override
+  String get localsendAddByAddress => '手动添加地址';
+
+  @override
+  String get localsendAddressHint => 'IP 地址或主机名';
+
+  @override
+  String get localsendAdd => '添加';
+
+  @override
+  String get localsendInvalidAddress => '请输入有效地址';
+
+  @override
+  String localsendAddedAddress(String address) {
+    return '正在查找 $address';
+  }
+
+  @override
+  String get localsendSendFiles => '发送文件';
+
+  @override
+  String localsendSendFilesTo(String name) {
+    return '向 $name 发送文件';
+  }
+
+  @override
+  String get localsendNoFiles => '未选择文件';
+
+  @override
+  String localsendSendingTo(int count, String name) {
+    return '正在向 $name 发送 $count 个文件';
+  }
+
+  @override
+  String localsendSendFailed(String error) {
+    return '无法开始传输：$error';
+  }
+
+  @override
+  String get localsendIncoming => '收到 LocalSend 传输请求';
+
+  @override
+  String localsendIncomingFrom(String name, int count, String size) {
+    return '$name 想要发送 $count 个文件（$size）';
+  }
+
+  @override
+  String localsendIncomingHint(String dir) {
+    return '文件将保存到 $dir';
+  }
+
+  @override
+  String get localsendAccept => '接收';
+
+  @override
+  String get localsendDecline => '拒绝';
+
+  @override
+  String get localsendTransfers => '传输';
+
+  @override
+  String get localsendNoTransfers => '暂无 LocalSend 传输';
+
+  @override
+  String get localsendNoTransfersHint => '本次 LocalSend 会话中发送或接收的文件会显示在这里。';
+
+  @override
+  String localsendSentTo(String name) {
+    return '发送到 $name';
+  }
+
+  @override
+  String localsendReceivedFrom(String name) {
+    return '接收自 $name';
+  }
+
+  @override
+  String get localsendStatusWaiting => '等待中';
+
+  @override
+  String get localsendStatusActive => '传输中';
+
+  @override
+  String get localsendStatusCompleted => '已完成';
+
+  @override
+  String get localsendStatusCancelled => '已取消';
+
+  @override
+  String localsendStatusFailed(String error) {
+    return '失败：$error';
+  }
+
+  @override
+  String get localsendCancel => '取消';
+
+  @override
+  String localsendActionFailed(String error) {
+    return '操作失败：$error';
+  }
 }

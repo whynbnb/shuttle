@@ -119,6 +119,8 @@ class AppState extends ChangeNotifier {
 
   String get platform => _platformId();
 
+  String get dataDir => _dataDir;
+
   /// 'system' | 'zh' | 'en'
   String get localeCode => _localeCode;
 
