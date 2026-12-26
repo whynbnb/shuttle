@@ -63,6 +63,28 @@ dart run tool/e2e.dart
 dart run tool/e2e_reconnect.dart
 ```
 
+## 应用图标
+
+所有平台图标由 macOS Swift 脚本从 `assets/app_icon_source.png`（正方形源图）统一生成：
+
+```bash
+swift scripts/generate_app_icons.swift
+```
+
+生成内容：
+
+- **macOS**（`macos/Runner/Assets.xcassets/AppIcon.appiconset`）：遵循 Big Sur+
+  图标网格 —— 1024 画布，824×824 圆角主体（圆角半径 185.4）居中，保留透明边距与
+  柔和阴影，并下采样到 16–1024。
+- **iOS**（`ios/Runner/Assets.xcassets/AppIcon.appiconset`）：资源目录要求的不透明
+  满幅正方形尺寸（无 alpha 通道）。
+- **Android**（`android/app/src/main/res`）：旧版方形与圆形 mipmap，自适应图标前景层
+  （72/108 安全区）以及 `#000000` 背景 XML。
+- **Windows**（`windows/runner/resources/app_icon.ico`）：16–256 多分辨率 PNG 压缩
+  ICO。
+- **Linux**（`linux/runner/resources/app_icon.png`）：512px 圆角桌面图标，随包安装并
+  设置为 GTK 窗口图标。
+
 ## 说明
 
 - Android 运行时行为（前台服务、通知、相机扫码与后台运行）仍需在真机上验证。

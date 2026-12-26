@@ -38,6 +38,8 @@ lib/pairing.dart          QR pairing payload encode/parse
 lib/l10n/                 Localization (System / 中文 / English)
 scripts/build_rust.sh     builds the macOS core and stages the dylib
 scripts/build_rust_android.sh  cross-compiles the core for Android arm64-v8a
+scripts/generate_app_icons.swift  regenerates all platform icons from assets/app_icon_source.png
+assets/app_icon_source.png  square source artwork for app icons
 tool/e2e.dart             end-to-end two-core discovery + transfer test
 tool/e2e_reconnect.dart   kill/restart persistent outbox + resume test
 docs/                     bilingual documentation

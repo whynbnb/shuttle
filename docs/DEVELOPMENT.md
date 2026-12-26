@@ -68,6 +68,30 @@ chunk bitmap resume the same transfer byte-for-byte:
 dart run tool/e2e_reconnect.dart
 ```
 
+## App icons
+
+Icons for all platforms are generated from `assets/app_icon_source.png` (a
+square source image) by a macOS Swift script:
+
+```bash
+swift scripts/generate_app_icons.swift
+```
+
+It writes:
+
+- **macOS** (`macos/Runner/Assets.xcassets/AppIcon.appiconset`): Big Sur+ icon
+  grid — 1024 canvas, 824×824 rounded artwork (radius 185.4) centered with
+  transparent padding and soft shadow, downsampled to 16–1024.
+- **iOS** (`ios/Runner/Assets.xcassets/AppIcon.appiconset`): opaque full-bleed
+  square sizes required by the asset catalog (no alpha channel).
+- **Android** (`android/app/src/main/res`): legacy square and round mipmaps
+  plus adaptive icon foreground layers (72/108 safe area) and XML backed by
+  `#000000`.
+- **Windows** (`windows/runner/resources/app_icon.ico`): multi-resolution
+  PNG-compressed ICO (16–256).
+- **Linux** (`linux/runner/resources/app_icon.png`): 512px rounded desktop icon
+  installed with the bundle and set as the GTK window icon.
+
 ## Notes
 
 - Android runtime testing (foreground service, notifications, camera QR scanning

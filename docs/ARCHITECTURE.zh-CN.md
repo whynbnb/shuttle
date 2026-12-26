@@ -37,6 +37,8 @@ lib/pairing.dart          二维码配对载荷编码/解析
 lib/l10n/                 国际化（跟随系统 / 中文 / English）
 scripts/build_rust.sh     构建 macOS 核心并暂存 dylib
 scripts/build_rust_android.sh  交叉编译 Android arm64-v8a 核心
+scripts/generate_app_icons.swift  从 assets/app_icon_source.png 重新生成各平台图标
+assets/app_icon_source.png  应用图标正方形源图
 tool/e2e.dart             双核心发现 + 传输端到端测试
 tool/e2e_reconnect.dart   中途杀进程后持久化 outbox + 断点续传测试
 docs/                     中英双语文档
