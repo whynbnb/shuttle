@@ -1,4 +1,4 @@
-package dev.shuttle.shuttle
+package me.whynbnb.shuttle
 
 import android.app.Notification
 import android.app.NotificationChannel

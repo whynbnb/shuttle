@@ -20,7 +20,7 @@ import 'settings_sheet.dart';
 import 'text_panel.dart';
 import 'transfers_panel.dart';
 
-const _androidDropChannel = MethodChannel('dev.shuttle.shuttle/drop');
+const _androidDropChannel = MethodChannel('me.whynbnb.shuttle/drop');
 
 enum AppDestination { devices, transfers, text, chat }
 

@@ -8,7 +8,7 @@
 PRODUCT_NAME = Shuttle
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = dev.shuttle.shuttle
+PRODUCT_BUNDLE_IDENTIFIER = me.whynbnb.shuttle
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 dev.shuttle. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 me.whynbnb. All rights reserved.

@@ -1,4 +1,4 @@
-package dev.shuttle.shuttle
+package me.whynbnb.shuttle
 
 import android.Manifest
 import android.content.Context
@@ -58,7 +58,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "dev.shuttle.shuttle/device",
+            "me.whynbnb.shuttle/device",
         ).setMethodCallHandler { call, result ->
             if (call.method == "deviceName") {
                 result.success(resolveDeviceName())
@@ -68,7 +68,7 @@ class MainActivity : FlutterActivity() {
         }
         dropChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "dev.shuttle.shuttle/drop",
+            "me.whynbnb.shuttle/drop",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "discard") {
@@ -85,7 +85,7 @@ class MainActivity : FlutterActivity() {
         cleanupDropCache()
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "dev.shuttle.shuttle/background",
+            "me.whynbnb.shuttle/background",
         ).setMethodCallHandler { call, result ->
             if (call.method != "setActive") {
                 result.notImplemented()

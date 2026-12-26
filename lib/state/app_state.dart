@@ -11,9 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../bridge/models.dart';
 import '../bridge/shuttle_core.dart';
 
-const _deviceChannel = MethodChannel('dev.shuttle.shuttle/device');
-const _backgroundChannel = MethodChannel('dev.shuttle.shuttle/background');
-const _dropChannel = MethodChannel('dev.shuttle.shuttle/drop');
+const _deviceChannel = MethodChannel('me.whynbnb.shuttle/device');
+const _backgroundChannel = MethodChannel('me.whynbnb.shuttle/background');
+const _dropChannel = MethodChannel('me.whynbnb.shuttle/drop');
 
 /// A file or folder waiting in the staging area before the user chooses a
 /// recipient.

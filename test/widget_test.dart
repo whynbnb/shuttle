@@ -344,7 +344,7 @@ void main() {
   ) async {
     PackageInfo.setMockInitialValues(
       appName: 'Shuttle',
-      packageName: 'dev.shuttle.shuttle',
+      packageName: 'me.whynbnb.shuttle',
       version: '1.0.0',
       buildNumber: '1',
       buildSignature: '',
