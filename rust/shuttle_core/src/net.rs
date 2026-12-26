@@ -315,12 +315,12 @@ pub fn hostname() -> String {
     let mut buf = [0u8; 256];
     let r = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut std::os::raw::c_char, buf.len()) };
     if r != 0 {
-        return "Shutter Device".into();
+        return "Shuttle Device".into();
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let s = normalize_device_name(&String::from_utf8_lossy(&buf[..end]));
     if s.is_empty() {
-        "Shutter Device".into()
+        "Shuttle Device".into()
     } else {
         s
     }
@@ -518,7 +518,7 @@ pub fn collect_inputs(paths: &[String]) -> io::Result<(Vec<InputFile>, String)> 
     } else if roots.len() == 1 {
         roots[0].clone()
     } else {
-        format!("Shutter {}", chrono_stamp())
+        format!("Shuttle {}", chrono_stamp())
     };
     Ok((files, root_name))
 }

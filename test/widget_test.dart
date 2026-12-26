@@ -13,7 +13,7 @@ import 'package:shuttle/ui/settings_sheet.dart';
 
 void main() {
   test('app display name follows locale', () {
-    expect(AppLocalizationsEn().appName, 'Shutter');
+    expect(AppLocalizationsEn().appName, 'Shuttle');
     expect(AppLocalizationsZh().appName, '齐达');
   });
 

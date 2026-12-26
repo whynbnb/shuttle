@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Shutter</string>
+    <string name="app_name">Shuttle</string>
     <string name="notification_channel_name">Transfers</string>
-    <string name="notification_channel_description">Shutter file transfers in progress</string>
+    <string name="notification_channel_description">Shuttle file transfers in progress</string>
     <string name="transferring_files">Transferring files</string>
 </resources>

@@ -1,8 +1,8 @@
-# Shutter · 齐达
+# Shuttle · 齐达
 
 [English](README.md) | **简体中文**
 
-Shutter（齐达）是一个类似 LocalSend 的局域网文件传输与聊天工具，采用
+Shuttle（齐达）是一个类似 LocalSend 的局域网文件传输与聊天工具，采用
 **Rust 网络核心** + Flutter 界面。所有发现、socket 与传输 I/O 都在
 `rust/shuttle_core` 中实现，Flutter 只负责界面渲染。
 

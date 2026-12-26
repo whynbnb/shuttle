@@ -30,7 +30,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const wchar_t* app_title =
       PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE
           ? L"\u9f50\u8fbe"
-          : L"Shutter";
+          : L"Shuttle";
   if (!window.Create(app_title, origin, size)) {
     return EXIT_FAILURE;
   }

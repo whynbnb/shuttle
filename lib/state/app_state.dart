@@ -336,7 +336,7 @@ class AppState extends ChangeNotifier {
       final h = Platform.localHostname.trim();
       if (isUsableDeviceName(h)) return h;
     } catch (_) {}
-    return 'Shutter Device';
+    return 'Shuttle Device';
   }
 
   Future<String> _defaultDownloadDir() async {
@@ -974,7 +974,7 @@ class AppState extends ChangeNotifier {
       final messages = roomMessages.where((m) => m.room == room).toList()
         ..sort((a, b) => a.at.compareTo(b.at));
       final out = StringBuffer();
-      out.writeln('Shutter chat history · room: $room');
+      out.writeln('Shuttle chat history · room: $room');
       out.writeln('Exported: ${DateTime.now().toLocal().toIso8601String()}');
       out.writeln('');
       for (final m in messages) {

@@ -19,7 +19,7 @@ static const char* app_display_name() {
       return "齐达";
     }
   }
-  return "Shutter";
+  return "Shuttle";
 }
 
 static void set_window_icon(GtkWindow* window) {

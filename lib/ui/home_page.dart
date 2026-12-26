@@ -156,7 +156,7 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 6),
             Text(
               Localizations.localeOf(context).languageCode == 'zh'
-                  ? 'Shutter'
+                  ? 'Shuttle'
                   : '齐达',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,

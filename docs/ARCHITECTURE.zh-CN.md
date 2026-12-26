@@ -1,4 +1,4 @@
-# Shutter 架构说明
+# Shuttle 架构说明
 
 [English](ARCHITECTURE.md) | **简体中文**
 
@@ -7,7 +7,7 @@
 
 ## 概览
 
-Shutter 使用 Rust 网络核心（`rust/shuttle_core`），编译为原生库并通过 FFI 由 Flutter
+Shuttle 使用 Rust 网络核心（`rust/shuttle_core`），编译为原生库并通过 FFI 由 Flutter
 加载。Flutter 负责界面状态、设置以及聊天/传输展示；Rust 侧负责发现、所有 socket、
 文件与文本传输、加密、持久化 outbox 与续传元数据。
 

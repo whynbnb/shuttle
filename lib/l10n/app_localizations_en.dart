@@ -10,7 +10,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appName => 'Shutter';
+  String get appName => 'Shuttle';
 
   @override
   String get settings => 'Settings';

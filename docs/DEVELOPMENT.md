@@ -1,4 +1,4 @@
-# Shutter Development Guide
+# Shuttle Development Guide
 
 **English** | [简体中文](DEVELOPMENT.zh-CN.md)
 
