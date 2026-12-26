@@ -238,10 +238,68 @@ class AppLocalizationsEn extends AppLocalizations {
   String get coreStartFailed => 'Core failed to start';
 
   @override
-  String get dropToSend => 'Drop to send';
+  String get dropToStage => 'Drop to add to staging';
+
+  @override
+  String get dropToStageHint =>
+      'Files are staged first; choose a device or the chat room to start sending.';
 
   @override
   String get settingsTooltip => 'Settings';
+
+  @override
+  String get stagingArea => 'Staging area';
+
+  @override
+  String get stagingEmptySubtitle =>
+      'Drop files here, then choose a device to send them.';
+
+  @override
+  String get dropFilesHere => 'Drop files or folders here';
+
+  @override
+  String get stagingEmptyHint =>
+      'Drag files in from your computer or phone, or add them from this device. Nothing is sent until you choose a recipient.';
+
+  @override
+  String get addFiles => 'Add files';
+
+  @override
+  String get addFolder => 'Add folder';
+
+  @override
+  String get folder => 'Folder';
+
+  @override
+  String get remove => 'Remove';
+
+  @override
+  String get clearStaging => 'Clear staging area';
+
+  @override
+  String stagedSummary(int count, String size) {
+    return '$count item(s) · $size';
+  }
+
+  @override
+  String stagedAdded(int count) {
+    return 'Added $count item(s) to staging';
+  }
+
+  @override
+  String get stagedNothingAdded =>
+      'Nothing was added — the file may be unavailable or already staged';
+
+  @override
+  String get sendToDevice => 'Send to device…';
+
+  @override
+  String sendToNamedDevice(String name) {
+    return 'Send to $name';
+  }
+
+  @override
+  String get sendToChatRoom => 'Send to chat room';
 
   @override
   String sendingItems(int count, String name) {

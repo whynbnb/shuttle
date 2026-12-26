@@ -195,6 +195,7 @@ void main() {
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('Studio Laptop'), findsOneWidget);
+    expect(find.text('Staging area'), findsOneWidget);
     expect(find.text('Pixel 9 Pro'), findsOneWidget);
 
     await tester.tap(find.text('Transfers'));
@@ -203,11 +204,17 @@ void main() {
 
     await tester.tap(find.text('Text'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Design review at 4pm — bring the new mockups.'), findsOneWidget);
+    expect(
+      find.text('Design review at 4pm — bring the new mockups.'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Chat room'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Hello everyone! Sending the new design draft now.'), findsOneWidget);
+    expect(
+      find.text('Hello everyone! Sending the new design draft now.'),
+      findsOneWidget,
+    );
     expect(find.text('shuttle'), findsWidgets);
   });
 
@@ -221,6 +228,7 @@ void main() {
 
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Staging area'), findsOneWidget);
     expect(find.text('Transfers'), findsOneWidget);
     expect(find.text('Text'), findsOneWidget);
     expect(find.text('Chat room'), findsOneWidget);
@@ -232,7 +240,10 @@ void main() {
 
     await tester.tap(find.text('Chat room').first);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Hello everyone! Sending the new design draft now.'), findsOneWidget);
+    expect(
+      find.text('Hello everyone! Sending the new design draft now.'),
+      findsOneWidget,
+    );
     expect(find.text('1 online in room'), findsOneWidget);
   });
 

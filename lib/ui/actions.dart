@@ -48,29 +48,42 @@ Future<void> pickFolderAndSend(
   );
 }
 
-Future<void> chooseDeviceThenSend(
+Future<void> addPathsToStaging(
   BuildContext context,
   AppState state,
   List<String> paths,
 ) async {
   if (paths.isEmpty) return;
   final l10n = AppLocalizations.of(context);
-  final targets = state.onlinePeers;
-  if (targets.isEmpty) {
-    _toast(context, l10n.noOnlineDevices);
+  final added = await state.stagePaths(paths);
+  if (!context.mounted) return;
+  _toast(
+    context,
+    added > 0 ? l10n.stagedAdded(added) : l10n.stagedNothingAdded,
+  );
+}
+
+Future<void> pickFilesToStage(BuildContext context, AppState state) async {
+  final List<PlatformFile> files;
+  try {
+    files = await FilePicker.pickFiles();
+  } catch (_) {
     return;
   }
-  final peer = await _showPeerPicker(
-    context,
-    title: l10n.sendItemsTo(paths.length),
-    peers: targets,
-  );
-  if (peer != null) {
-    state.sendFiles(peer.id, paths);
-    if (context.mounted) {
-      _toast(context, AppLocalizations.of(context).sendingTo(peer.name));
-    }
+  final paths = files.map((f) => f.path).whereType<String>().toList();
+  if (paths.isEmpty || !context.mounted) return;
+  await addPathsToStaging(context, state, paths);
+}
+
+Future<void> pickFolderToStage(BuildContext context, AppState state) async {
+  final String? dir;
+  try {
+    dir = await FilePicker.getDirectoryPath();
+  } catch (_) {
+    return;
   }
+  if (dir == null || dir.isEmpty || !context.mounted) return;
+  await addPathsToStaging(context, state, [dir]);
 }
 
 void _toast(BuildContext context, String message) {
@@ -111,10 +124,11 @@ Future<PeerInfo?> _showPeerPicker(
               Expanded(
                 child: Text(
                   title,
-                  style: (wide
-                          ? theme.textTheme.titleLarge
-                          : theme.textTheme.titleMedium)
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style:
+                      (wide
+                              ? theme.textTheme.titleLarge
+                              : theme.textTheme.titleMedium)
+                          ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               if (wide)

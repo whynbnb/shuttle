@@ -19,9 +19,9 @@ I/O live in `rust/shuttle_core`; Flutter only renders the interface.
 - **Background and security** — Android foreground service for background
   transfers; optional X25519 + HKDF-SHA256 + AES-256-GCM transport encryption
   (draft, unauthenticated).
-- **Cross-platform UX** — responsive phone/tablet/desktop layouts,
-  macOS/Windows/Linux/Android/iOS targets, Android arm64-v8a APK,
-  System/中文/English localization.
+- **Cross-platform UX** — responsive phone/tablet/desktop layouts with a
+  drag-and-drop staging area on desktop and Android, macOS/Windows/Linux/
+  Android/iOS targets, Android arm64-v8a APK, System/中文/English localization.
 
 ## Quick start
 

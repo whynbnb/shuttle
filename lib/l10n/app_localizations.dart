@@ -494,17 +494,113 @@ abstract class AppLocalizations {
   /// **'Core failed to start'**
   String get coreStartFailed;
 
-  /// No description provided for @dropToSend.
+  /// No description provided for @dropToStage.
   ///
   /// In en, this message translates to:
-  /// **'Drop to send'**
-  String get dropToSend;
+  /// **'Drop to add to staging'**
+  String get dropToStage;
+
+  /// No description provided for @dropToStageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Files are staged first; choose a device or the chat room to start sending.'**
+  String get dropToStageHint;
 
   /// No description provided for @settingsTooltip.
   ///
   /// In en, this message translates to:
   /// **'Settings'**
   String get settingsTooltip;
+
+  /// No description provided for @stagingArea.
+  ///
+  /// In en, this message translates to:
+  /// **'Staging area'**
+  String get stagingArea;
+
+  /// No description provided for @stagingEmptySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files here, then choose a device to send them.'**
+  String get stagingEmptySubtitle;
+
+  /// No description provided for @dropFilesHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files or folders here'**
+  String get dropFilesHere;
+
+  /// No description provided for @stagingEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag files in from your computer or phone, or add them from this device. Nothing is sent until you choose a recipient.'**
+  String get stagingEmptyHint;
+
+  /// No description provided for @addFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Add files'**
+  String get addFiles;
+
+  /// No description provided for @addFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Add folder'**
+  String get addFolder;
+
+  /// No description provided for @folder.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get folder;
+
+  /// No description provided for @remove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get remove;
+
+  /// No description provided for @clearStaging.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear staging area'**
+  String get clearStaging;
+
+  /// No description provided for @stagedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} item(s) · {size}'**
+  String stagedSummary(int count, String size);
+
+  /// No description provided for @stagedAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added {count} item(s) to staging'**
+  String stagedAdded(int count);
+
+  /// No description provided for @stagedNothingAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was added — the file may be unavailable or already staged'**
+  String get stagedNothingAdded;
+
+  /// No description provided for @sendToDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to device…'**
+  String get sendToDevice;
+
+  /// No description provided for @sendToNamedDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to {name}'**
+  String sendToNamedDevice(String name);
+
+  /// No description provided for @sendToChatRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to chat room'**
+  String get sendToChatRoom;
 
   /// No description provided for @sendingItems.
   ///

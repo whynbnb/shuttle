@@ -16,8 +16,9 @@ Shuttle（齐达）是一个类似 LocalSend 的局域网文件传输与聊天�
   持久化 outbox。
 - **后台与安全** —— Android 前台服务保障后台传输；可选 X25519 + HKDF-SHA256 +
   AES-256-GCM 传输加密（草案，尚未认证对端身份）。
-- **跨平台体验** —— 手机/平板/桌面响应式布局，支持 macOS/Windows/Linux/Android/iOS，
-  Android arm64-v8a APK，界面语言支持跟随系统/中文/English。
+- **跨平台体验** —— 手机/平板/桌面响应式布局，桌面与 Android 支持拖拽文件到暂存区，
+  支持 macOS/Windows/Linux/Android/iOS，Android arm64-v8a APK，界面语言支持跟随系统/
+  中文/English。
 
 ## 快速开始
 

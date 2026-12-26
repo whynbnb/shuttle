@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import 'actions.dart';
 import 'common.dart';
 import 'device_card.dart';
+import 'staging_panel.dart';
 
 class DevicesPage extends StatelessWidget {
   const DevicesPage({super.key});
@@ -31,6 +32,8 @@ class DevicesPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _ThisDeviceBanner(state: state),
+                  const SizedBox(height: 16),
+                  StagingArea(state: state),
                   const SizedBox(height: 24),
                   _NearbySection(state: state),
                 ],

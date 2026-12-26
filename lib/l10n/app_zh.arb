@@ -72,8 +72,33 @@
   "accept": "接收",
 
   "coreStartFailed": "核心启动失败",
-  "dropToSend": "松开以发送文件",
+  "dropToStage": "松开以加入暂存区",
+  "dropToStageHint": "文件会先放入暂存区，选择设备或聊天室后开始发送。",
   "settingsTooltip": "设置",
+
+  "stagingArea": "暂存区",
+  "stagingEmptySubtitle": "把文件拖到这里，再选择要发送的设备。",
+  "dropFilesHere": "拖拽文件或文件夹到这里",
+  "stagingEmptyHint": "可从电脑或手机拖入文件，也可以从本机选择添加。选择接收方之前不会发送。",
+  "addFiles": "添加文件",
+  "addFolder": "添加文件夹",
+  "folder": "文件夹",
+  "remove": "移除",
+  "clearStaging": "清空暂存区",
+  "stagedSummary": "{count} 项 · {size}",
+  "@stagedSummary": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "stagedAdded": "已添加 {count} 项到暂存区",
+  "@stagedAdded": { "placeholders": { "count": { "type": "int" } } },
+  "stagedNothingAdded": "未添加任何文件——文件可能不可用或已在暂存区",
+  "sendToDevice": "发送到设备…",
+  "sendToNamedDevice": "发送到 {name}",
+  "@sendToNamedDevice": { "placeholders": { "name": { "type": "String" } } },
+  "sendToChatRoom": "发送到聊天室",
 
   "sendingItems": "正在向 {name} 发送 {count} 项",
   "sendingFolder": "正在向 {name} 发送文件夹「{folder}」",

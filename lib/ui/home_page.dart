@@ -1,11 +1,13 @@
+import 'dart:io';
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
-import 'actions.dart';
 import 'brand.dart';
 import 'chat_room_page.dart';
 import 'common.dart';
@@ -14,6 +16,8 @@ import 'pairing_dialog.dart';
 import 'settings_sheet.dart';
 import 'text_panel.dart';
 import 'transfers_panel.dart';
+
+const _androidDropChannel = MethodChannel('dev.shuttle.shuttle/drop');
 
 enum AppDestination { devices, transfers, text, chat }
 
@@ -35,12 +39,54 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _appState = context.read<AppState>();
     _appState.addListener(_onState);
+    if (Platform.isAndroid) {
+      _androidDropChannel.setMethodCallHandler(_onAndroidDrop);
+    }
   }
 
   @override
   void dispose() {
+    if (Platform.isAndroid) {
+      _androidDropChannel.setMethodCallHandler(null);
+    }
     _appState.removeListener(_onState);
     super.dispose();
+  }
+
+  Future<dynamic> _onAndroidDrop(MethodCall call) async {
+    switch (call.method) {
+      case 'entered':
+        if (mounted && !_dragging) setState(() => _dragging = true);
+      case 'exited':
+        if (mounted && _dragging) setState(() => _dragging = false);
+      case 'dropped':
+        if (mounted) setState(() => _dragging = false);
+        final raw = call.arguments;
+        final list = raw is Map ? raw['paths'] : raw;
+        final paths = <String>[];
+        if (list is List) {
+          for (final entry in list) {
+            if (entry is String && entry.isNotEmpty) paths.add(entry);
+          }
+        }
+        await _handleDroppedPaths(paths);
+    }
+    return null;
+  }
+
+  Future<void> _handleDroppedPaths(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
+    final added = await _appState.stagePaths(paths);
+    if (!mounted) return;
+    if (added > 0) {
+      if (_tab != AppDestination.devices) {
+        setState(() => _tab = AppDestination.devices);
+      }
+      showToast(context, l10n.stagedAdded(added));
+    } else {
+      showToast(context, l10n.stagedNothingAdded);
+    }
   }
 
   void _onState() {
@@ -290,7 +336,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildDropTarget(BuildContext context, AppState state, Widget child) {
+    // Android drops are handled natively so content:// URIs can be copied
+    // while the temporary drag permission is still valid.
     return DropTarget(
+      enable: !Platform.isAndroid,
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
       onDragDone: (detail) {
@@ -299,7 +348,7 @@ class _HomePageState extends State<HomePage> {
             .map((f) => f.path)
             .where((p) => p.isNotEmpty)
             .toList();
-        chooseDeviceThenSend(context, state, paths);
+        _handleDroppedPaths(paths);
       },
       child: Stack(
         children: [
@@ -311,25 +360,60 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildDropOverlay(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = AppLocalizations.of(context);
     return IgnorePointer(
       child: Container(
-        color: scheme.primary.withValues(alpha: 0.06),
+        color: scheme.primary.withValues(alpha: 0.08),
         alignment: Alignment.center,
-        child: Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: scheme.primary, width: 1.2),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.file_download_outlined, color: scheme.primary),
-                const SizedBox(width: 12),
-                Text(AppLocalizations.of(context).dropToSend),
-              ],
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Card(
+            color: scheme.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: scheme.primary, width: 1.4),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.file_download_outlined,
+                      color: scheme.onPrimaryContainer,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    l10n.dropToStage,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    l10n.dropToStageHint,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

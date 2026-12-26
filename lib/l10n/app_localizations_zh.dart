@@ -230,10 +230,64 @@ class AppLocalizationsZh extends AppLocalizations {
   String get coreStartFailed => '核心启动失败';
 
   @override
-  String get dropToSend => '松开以发送文件';
+  String get dropToStage => '松开以加入暂存区';
+
+  @override
+  String get dropToStageHint => '文件会先放入暂存区，选择设备或聊天室后开始发送。';
 
   @override
   String get settingsTooltip => '设置';
+
+  @override
+  String get stagingArea => '暂存区';
+
+  @override
+  String get stagingEmptySubtitle => '把文件拖到这里，再选择要发送的设备。';
+
+  @override
+  String get dropFilesHere => '拖拽文件或文件夹到这里';
+
+  @override
+  String get stagingEmptyHint => '可从电脑或手机拖入文件，也可以从本机选择添加。选择接收方之前不会发送。';
+
+  @override
+  String get addFiles => '添加文件';
+
+  @override
+  String get addFolder => '添加文件夹';
+
+  @override
+  String get folder => '文件夹';
+
+  @override
+  String get remove => '移除';
+
+  @override
+  String get clearStaging => '清空暂存区';
+
+  @override
+  String stagedSummary(int count, String size) {
+    return '$count 项 · $size';
+  }
+
+  @override
+  String stagedAdded(int count) {
+    return '已添加 $count 项到暂存区';
+  }
+
+  @override
+  String get stagedNothingAdded => '未添加任何文件——文件可能不可用或已在暂存区';
+
+  @override
+  String get sendToDevice => '发送到设备…';
+
+  @override
+  String sendToNamedDevice(String name) {
+    return '发送到 $name';
+  }
+
+  @override
+  String get sendToChatRoom => '发送到聊天室';
 
   @override
   String sendingItems(int count, String name) {

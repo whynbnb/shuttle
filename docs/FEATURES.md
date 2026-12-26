@@ -114,6 +114,13 @@ See also: [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) ·
   navigation, while tablets and desktop windows switch to a persistent sidebar
   with a multi-column device grid, centered content widths, dialog-style
   settings/peer pickers, and width-bounded chat bubbles and composer.
+- **Drag-and-drop staging area:** drop files (and folders on desktop) anywhere
+  in the window on macOS, Windows, Linux and Android (split-screen drag from
+  file managers) to add them to the staging area on the Devices page; they can
+  also be picked from this device. Staged items show live sizes, can be removed or cleared,
+  and are only sent after choosing an online device or the chat room. On
+  Android dropped `content://` URIs are copied into the app cache while the
+  drag permission is valid and cleaned up when removed or cleared.
 - UI language follows System / 中文 / English.
 - Sensible device naming on Android via a native method channel, with a
   loopback-name repair fallback in Dart and hostnames on desktop.

@@ -94,8 +94,33 @@
   "accept": "Accept",
 
   "coreStartFailed": "Core failed to start",
-  "dropToSend": "Drop to send",
+  "dropToStage": "Drop to add to staging",
+  "dropToStageHint": "Files are staged first; choose a device or the chat room to start sending.",
   "settingsTooltip": "Settings",
+
+  "stagingArea": "Staging area",
+  "stagingEmptySubtitle": "Drop files here, then choose a device to send them.",
+  "dropFilesHere": "Drop files or folders here",
+  "stagingEmptyHint": "Drag files in from your computer or phone, or add them from this device. Nothing is sent until you choose a recipient.",
+  "addFiles": "Add files",
+  "addFolder": "Add folder",
+  "folder": "Folder",
+  "remove": "Remove",
+  "clearStaging": "Clear staging area",
+  "stagedSummary": "{count} item(s) · {size}",
+  "@stagedSummary": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "stagedAdded": "Added {count} item(s) to staging",
+  "@stagedAdded": { "placeholders": { "count": { "type": "int" } } },
+  "stagedNothingAdded": "Nothing was added — the file may be unavailable or already staged",
+  "sendToDevice": "Send to device…",
+  "sendToNamedDevice": "Send to {name}",
+  "@sendToNamedDevice": { "placeholders": { "name": { "type": "String" } } },
+  "sendToChatRoom": "Send to chat room",
 
   "sendingItems": "Sending {count} item(s) to {name}",
   "@sendingItems": {

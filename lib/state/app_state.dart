@@ -13,6 +13,23 @@ import '../bridge/shuttle_core.dart';
 
 const _deviceChannel = MethodChannel('dev.shuttle.shuttle/device');
 const _backgroundChannel = MethodChannel('dev.shuttle.shuttle/background');
+const _dropChannel = MethodChannel('dev.shuttle.shuttle/drop');
+
+/// A file or folder waiting in the staging area before the user chooses a
+/// recipient.
+class StagedItem {
+  final String path;
+  final String name;
+  final int size;
+  final bool isDirectory;
+
+  const StagedItem({
+    required this.path,
+    required this.name,
+    required this.size,
+    required this.isDirectory,
+  });
+}
 
 /// Returns false for blank or loopback placeholder hostnames. `gethostname`
 /// on Android commonly returns "localhost", which is useless as a peer name.
@@ -63,6 +80,7 @@ class AppState extends ChangeNotifier {
   final List<TextInfo> texts = [];
   final List<RoomMessage> roomMessages = [];
   final List<LogEntry> logs = [];
+  final List<StagedItem> stagedItems = [];
   final List<IncomingRequest> _incomingQueue = [];
   IncomingRequest? get incoming =>
       _incomingQueue.isEmpty ? null : _incomingQueue.first;
@@ -117,6 +135,136 @@ class AppState extends ChangeNotifier {
   }
 
   List<PeerInfo> get onlinePeers => peers.where((p) => p.online).toList();
+
+  int get stagedTotalBytes =>
+      stagedItems.fold<int>(0, (sum, item) => sum + item.size);
+  List<String> get stagedPaths => stagedItems.map((item) => item.path).toList();
+
+  /// Adds existing local paths to the staging area, skipping duplicates and
+  /// missing files. Returns how many items were newly staged.
+  Future<int> stagePaths(Iterable<String> rawPaths) async {
+    final known = stagedItems.map((item) => item.path).toSet();
+    final added = <StagedItem>[];
+    for (final path in rawPaths) {
+      if (path.isEmpty || known.contains(path)) continue;
+      final item = await _inspectStagedPath(path);
+      if (item == null) continue;
+      known.add(path);
+      added.add(item);
+    }
+    if (added.isEmpty) return 0;
+    final existing = stagedItems.map((item) => item.path).toSet();
+    added.removeWhere((item) => existing.contains(item.path));
+    if (added.isEmpty) return 0;
+    stagedItems.addAll(added);
+    notifyListeners();
+    return added.length;
+  }
+
+  Future<StagedItem?> _inspectStagedPath(String path) async {
+    try {
+      final type = await FileSystemEntity.type(path);
+      if (type == FileSystemEntityType.notFound) return null;
+      final name = _baseName(path);
+      if (type == FileSystemEntityType.directory) {
+        final size = await _directorySize(Directory(path));
+        return StagedItem(
+          path: path,
+          name: name,
+          size: size,
+          isDirectory: true,
+        );
+      }
+      final size = await File(path).length();
+      return StagedItem(path: path, name: name, size: size, isDirectory: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _baseName(String path) {
+    final parts = path.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty);
+    if (parts.isEmpty) return path;
+    return parts.last;
+  }
+
+  Future<int> _directorySize(Directory dir) async {
+    var total = 0;
+    try {
+      await for (final entity in dir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {
+            // Ignore unreadable children while still staging the folder.
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore unreadable directories.
+    }
+    return total;
+  }
+
+  void removeStagedItem(String path) {
+    final removed = stagedItems.where((item) => item.path == path).toList();
+    if (removed.isEmpty) return;
+    stagedItems.removeWhere((item) => item.path == path);
+    _discardDroppedCopies(removed);
+    notifyListeners();
+  }
+
+  void clearStagedItems() {
+    if (stagedItems.isEmpty) return;
+    final removed = List<StagedItem>.from(stagedItems);
+    stagedItems.clear();
+    _discardDroppedCopies(removed);
+    notifyListeners();
+  }
+
+  void _discardDroppedCopies(Iterable<StagedItem> items) {
+    if (!Platform.isAndroid) return;
+    final paths = items
+        .map((item) => item.path)
+        .where((path) => path.contains('/shuttle_drop/'))
+        .toList();
+    if (paths.isEmpty) return;
+    try {
+      _dropChannel
+          .invokeMethod<void>('discard', {'paths': paths})
+          .catchError((_) {});
+    } catch (_) {
+      // The native drop cache is best-effort cleanup.
+    }
+  }
+
+  String? sendStagedToPeer(String peerId) {
+    final paths = stagedPaths;
+    if (paths.isEmpty) return null;
+    final id = sendFiles(peerId, paths);
+    if (id == null) return null;
+    final removed = List<StagedItem>.from(stagedItems);
+    stagedItems.clear();
+    _discardDroppedCopies(removed);
+    notifyListeners();
+    return id;
+  }
+
+  String? sendStagedToRoom() {
+    final paths = stagedPaths;
+    if (paths.isEmpty) return null;
+    final id = sendRoomFiles(paths);
+    if (id == null) return null;
+    final removed = List<StagedItem>.from(stagedItems);
+    stagedItems.clear();
+    _discardDroppedCopies(removed);
+    notifyListeners();
+    return id;
+  }
+
   List<PeerInfo> get roomPeers => peers.where((p) => p.room == room).toList();
   List<PeerInfo> get onlineRoomPeers =>
       peers.where((p) => p.room == room && p.online).toList();
@@ -896,8 +1044,8 @@ class AppState extends ChangeNotifier {
   List<TransferInfo> roomTransfersForMessage(String msgId) =>
       _roomTransfersFor(msgId);
 
-  void sendFiles(String targetId, List<String> paths) {
-    if (paths.isEmpty) return;
+  String? sendFiles(String targetId, List<String> paths) {
+    if (paths.isEmpty) return null;
     final id = _core?.send(targetId, paths);
     if (id == null) {
       logs.insert(
@@ -905,10 +1053,11 @@ class AppState extends ChangeNotifier {
         LogEntry('error', 'Failed to start transfer to $targetId'),
       );
       notifyListeners();
-      return;
+      return null;
     }
     _transferSources[id] = List<String>.from(paths);
     _schedulePersistTransferHistory();
+    return id;
   }
 
   void cancel(String transferId) => _core?.cancel(transferId);
