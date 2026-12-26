@@ -52,6 +52,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomEmpty => '暂无消息，打个招呼吧';
 
   @override
+  String get roomEmptyHint => '房间内共享的消息和文件会显示在这里。';
+
+  @override
   String get roomInputHint => '输入房间消息…';
 
   @override
@@ -97,7 +100,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get languageEnglish => 'English';
 
   @override
+  String get devicesTab => '设备';
+
+  @override
   String get nearbyDevices => '附近设备';
+
+  @override
+  String get noDevicesHint => '请确认对方设备在同一网络，或手动添加设备。';
 
   @override
   String get scanningLan => '正在搜索局域网设备…';
@@ -160,6 +169,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noTransfers => '暂无传输';
+
+  @override
+  String get noTransfersHint => '发送和接收的文件会显示在这里。';
 
   @override
   String completedSize(String size) {
@@ -278,6 +290,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noTexts => '暂无文本';
+
+  @override
+  String get noTextsHint => '可以向附近设备发送文本或粘贴内容。';
 
   @override
   String get textHint => '输入或粘贴文本…';

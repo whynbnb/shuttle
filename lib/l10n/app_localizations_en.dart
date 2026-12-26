@@ -53,6 +53,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomEmpty => 'No messages yet. Say hello!';
 
   @override
+  String get roomEmptyHint =>
+      'Messages and files shared in this room will appear here.';
+
+  @override
   String get roomInputHint => 'Message the room…';
 
   @override
@@ -99,7 +103,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get languageEnglish => 'English';
 
   @override
+  String get devicesTab => 'Devices';
+
+  @override
   String get nearbyDevices => 'Nearby devices';
+
+  @override
+  String get noDevicesHint =>
+      'Make sure the other device is on the same network, or add it manually.';
 
   @override
   String get scanningLan => 'Scanning the local network…';
@@ -166,6 +177,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noTransfers => 'No transfers yet';
+
+  @override
+  String get noTransfersHint => 'Sent and received files will show up here.';
 
   @override
   String completedSize(String size) {
@@ -284,6 +298,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noTexts => 'No text yet';
+
+  @override
+  String get noTextsHint => 'Send text snippets or paste from the clipboard.';
 
   @override
   String get textHint => 'Type or paste text…';

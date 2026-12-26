@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import 'common.dart';
 
 /// Opens an editable composer for sending text to [peer]. When [initialText]
 /// is provided it is loaded into the field so the user can modify it first.
@@ -64,9 +65,7 @@ class _ComposeTextDialogState extends State<_ComposeTextDialog> {
     if (!mounted) return;
     final text = data?.text;
     if (text == null || text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).clipboardEmpty)),
-      );
+      showToast(context, AppLocalizations.of(context).clipboardEmpty);
       return;
     }
     setState(() {
@@ -83,14 +82,15 @@ class _ComposeTextDialogState extends State<_ComposeTextDialog> {
     if (utf8.encode(text).length > kMaxTextBytes) {
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.textTooLarge)));
+        ..showSnackBar(buildToast(context, l10n.textTooLarge));
       return;
     }
+    final sent = buildToast(context, l10n.sendingTo(widget.peer.name));
     Navigator.of(context).pop();
     widget.state.sendText(widget.peer.id, text);
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(l10n.sendingTo(widget.peer.name))));
+      ..showSnackBar(sent);
   }
 
   @override

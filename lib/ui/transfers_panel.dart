@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import 'common.dart';
 
 class TransfersPanel extends StatelessWidget {
   final AppState state;
@@ -13,41 +14,26 @@ class TransfersPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final transfers = state.transfers;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Row(
+        SectionHeader(
+          title: l10n.transfers,
+          count: transfers.length,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(l10n.transfers, style: theme.textTheme.titleMedium),
-              if (transfers.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${transfers.length}',
-                    style: theme.textTheme.labelSmall,
-                  ),
-                ),
-              ],
-              const Spacer(),
               if (transfers.any((t) => t.isActive))
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
               if (transfers.any((t) => !t.isActive))
                 IconButton(
@@ -59,48 +45,17 @@ class TransfersPanel extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 14),
         if (transfers.isEmpty)
-          _EmptyTransfers(text: l10n.noTransfers)
+          EmptyState(
+            icon: Icons.swap_vert_rounded,
+            title: l10n.noTransfers,
+            description: l10n.noTransfersHint,
+            minHeight: 220,
+          )
         else
           for (final t in transfers) _TransferCard(state: state, transfer: t),
       ],
-    );
-  }
-}
-
-class _EmptyTransfers extends StatelessWidget {
-  final String text;
-  const _EmptyTransfers({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(
-                Icons.inbox_outlined,
-                size: 26,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                text,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -139,31 +94,41 @@ class _TransferCard extends StatelessWidget {
       );
     }
 
+    final active = transfer.isActive && !paused && !transfer.isError;
+    final icon = transfer.isError
+        ? Icons.error_outline_rounded
+        : transfer.isDone
+        ? Icons.check_circle_outline_rounded
+        : sending
+        ? Icons.arrow_upward_rounded
+        : Icons.arrow_downward_rounded;
+    final iconColor = transfer.isError
+        ? scheme.error
+        : transfer.isDone
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
+    final iconBackground = transfer.isError
+        ? scheme.errorContainer.withValues(alpha: 0.55)
+        : scheme.primaryContainer.withValues(alpha: 0.6);
+
     return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
+      margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+        padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(
-                  transfer.isError
-                      ? Icons.error_outline
-                      : transfer.isDone
-                      ? Icons.check_circle_outline
-                      : sending
-                      ? Icons.arrow_upward
-                      : Icons.arrow_downward,
-                  size: 20,
-                  color: transfer.isError
-                      ? scheme.error
-                      : scheme.onSurfaceVariant,
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: iconBackground,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 20, color: iconColor),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -176,7 +141,9 @@ class _TransferCard extends StatelessWidget {
                             : l10n.receivedFrom(transfer.peerName),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyLarge,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -196,7 +163,7 @@ class _TransferCard extends StatelessWidget {
                   IconButton(
                     tooltip: l10n.resume,
                     onPressed: () => state.resumePausedTransfer(transfer.id),
-                    icon: const Icon(Icons.play_arrow, size: 20),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
                   )
                 else if (transfer.isActive) ...[
                   if (sending &&
@@ -205,12 +172,12 @@ class _TransferCard extends StatelessWidget {
                     IconButton(
                       tooltip: l10n.pause,
                       onPressed: () => state.pauseTransfer(transfer.id),
-                      icon: const Icon(Icons.pause, size: 20),
+                      icon: const Icon(Icons.pause_rounded, size: 20),
                     ),
                   IconButton(
                     tooltip: l10n.cancel,
                     onPressed: () => state.cancel(transfer.id),
-                    icon: const Icon(Icons.close, size: 20),
+                    icon: const Icon(Icons.close_rounded, size: 20),
                   ),
                 ] else if (transfer.isDone && !sending) ...[
                   if (transfer.files.length == 1 &&
@@ -232,36 +199,40 @@ class _TransferCard extends StatelessWidget {
                   IconButton(
                     tooltip: l10n.retry,
                     onPressed: () => state.retryTransfer(transfer.id),
-                    icon: const Icon(Icons.refresh, size: 20),
+                    icon: const Icon(Icons.refresh_rounded, size: 20),
                   )
                 else
                   const SizedBox(width: 8),
               ],
             ),
-            if (!transfer.isError && !paused) ...[
+            if (active) ...[
               const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: transfer.progress,
-                minHeight: 4,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              const SizedBox(height: 6),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: Row(
+                child: Column(
                   children: [
-                    Text(
-                      '${(transfer.progress * 100).toStringAsFixed(0)}%',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                    LinearProgressIndicator(
+                      value: transfer.progress,
+                      minHeight: 5,
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                    const Spacer(),
-                    Text(
-                      l10n.filesCount(transfer.files.length),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          '${(transfer.progress * 100).toStringAsFixed(0)}%',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          l10n.filesCount(transfer.files.length),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -286,8 +257,7 @@ class _TransferCard extends StatelessWidget {
       opened = false;
     }
     if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(target)));
+      showToast(context, target);
     }
   }
 
@@ -305,7 +275,7 @@ class _TransferCard extends StatelessWidget {
       opened = false;
     }
     if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(dir)));
+      showToast(context, dir);
     }
   }
 }

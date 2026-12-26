@@ -7,12 +7,15 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import 'actions.dart';
 import 'brand.dart';
-import 'pairing_dialog.dart';
 import 'chat_room_page.dart';
-import 'device_card.dart';
+import 'common.dart';
+import 'devices_page.dart';
+import 'pairing_dialog.dart';
 import 'settings_sheet.dart';
 import 'text_panel.dart';
 import 'transfers_panel.dart';
+
+enum AppDestination { devices, transfers, text, chat }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -24,21 +27,24 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   bool _dragging = false;
   bool _dialogOpen = false;
+  AppDestination _tab = AppDestination.devices;
+  late AppState _appState;
 
   @override
   void initState() {
     super.initState();
-    context.read<AppState>().addListener(_onState);
+    _appState = context.read<AppState>();
+    _appState.addListener(_onState);
   }
 
   @override
   void dispose() {
-    context.read<AppState>().removeListener(_onState);
+    _appState.removeListener(_onState);
     super.dispose();
   }
 
   void _onState() {
-    final incoming = context.read<AppState>().incoming;
+    final incoming = _appState.incoming;
     if (incoming != null && !_dialogOpen) {
       _dialogOpen = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -139,642 +145,508 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _select(AppDestination tab) {
+    if (_tab == tab) return;
+    setState(() => _tab = tab);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            const BrandMark(size: 26),
-            const SizedBox(width: 10),
-            Text(
-              AppLocalizations.of(context).appName,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              Localizations.localeOf(context).languageCode == 'zh'
-                  ? 'Shuttle'
-                  : '齐达',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: AppLocalizations.of(context).pairDevices,
-            onPressed: () => showPairingDialog(context, state),
-            icon: const Icon(Icons.qr_code_2),
-          ),
-          IconButton(
-            tooltip: _chatRoomTooltip(context, state),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => ChatRoomPage(state: state),
-              ),
-            ),
-            icon: Badge(
-              isLabelVisible: state.roomUnreadCount > 0,
-              label: Text(
-                state.roomUnreadCount > 99 ? '99+' : '${state.roomUnreadCount}',
-              ),
-              child: const Icon(Icons.forum_outlined),
-            ),
-          ),
-          IconButton(
-            tooltip: AppLocalizations.of(context).settingsTooltip,
-            onPressed: () => showSettingsSheet(context, state),
-            icon: const Icon(Icons.settings_outlined),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: DropTarget(
-        onDragEntered: (_) => setState(() => _dragging = true),
-        onDragExited: (_) => setState(() => _dragging = false),
-        onDragDone: (detail) {
-          setState(() => _dragging = false);
-          final paths = detail.files
-              .map((f) => f.path)
-              .where((p) => p.isNotEmpty)
-              .toList();
-          chooseDeviceThenSend(context, state, paths);
-        },
-        child: Stack(
-          children: [
-            _buildBody(state),
-            if (_dragging) _buildDropOverlay(context),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBody(AppState state) {
-    if (!state.ready) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (state.fatalError != null) {
-      return _FatalError(message: state.fatalError!);
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 900;
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _StatusCard(state: state),
-              const SizedBox(height: 20),
-              Expanded(
-                child: wide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: _DevicesSection(state: state)),
-                          const SizedBox(width: 20),
-                          SizedBox(
-                            width: 340,
-                            child: SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  TransfersPanel(state: state),
-                                  const SizedBox(height: 24),
-                                  TextPanel(state: state),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _DevicesSection(state: state),
-                            const SizedBox(height: 24),
-                            TransfersPanel(state: state),
-                            const SizedBox(height: 24),
-                            TextPanel(state: state),
-                          ],
+        final width = constraints.maxWidth;
+        final compact = width < 720;
+        final extended = width >= 980;
+
+        return Scaffold(
+          appBar: compact ? _buildCompactAppBar(context, state) : null,
+          bottomNavigationBar: compact ? _buildBottomNav(context, state) : null,
+          body: _buildDropTarget(
+            context,
+            state,
+            compact
+                ? _buildPages(state)
+                : SafeArea(
+                    bottom: false,
+                    child: Row(
+                      children: [
+                        _Sidebar(
+                          state: state,
+                          selected: _tab,
+                          extended: extended,
+                          onSelect: _select,
+                          onPair: () => showPairingDialog(context, state),
+                          onSettings: () => showSettingsSheet(context, state),
                         ),
-                      ),
-              ),
-            ],
+                        const VerticalDivider(width: 1),
+                        Expanded(child: _buildPages(state)),
+                      ],
+                    ),
+                  ),
           ),
         );
       },
     );
   }
 
-  Widget _buildDropOverlay(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Positioned.fill(
-      child: IgnorePointer(
-        child: Container(
-          color: scheme.primary.withValues(alpha: 0.06),
-          alignment: Alignment.center,
-          child: Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: scheme.primary),
+  PreferredSizeWidget _buildCompactAppBar(
+    BuildContext context,
+    AppState state,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return AppBar(
+      titleSpacing: 16,
+      title: Row(
+        children: [
+          const BrandMark(size: 30),
+          const SizedBox(width: 10),
+          Text(
+            l10n.appName,
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w600,
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.file_download_outlined),
-                  const SizedBox(width: 12),
-                  Text(AppLocalizations.of(context).dropToSend),
-                ],
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              zh ? 'Shuttle' : '齐达',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-Future<void> _showAddDeviceDialog(BuildContext context, AppState state) async {
-  final l10n = AppLocalizations.of(context);
-  final controller = TextEditingController();
-  final input = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(l10n.addDevice),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: controller,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: l10n.addDevice,
-                hintText: l10n.addDeviceHint,
-                prefixIcon: const Icon(Icons.lan_outlined),
-              ),
-              onSubmitted: (v) => Navigator.pop(ctx, v),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              l10n.addDeviceHelp,
-              style: Theme.of(ctx).textTheme.bodySmall
-                  ?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
+        ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: Text(l10n.cancel),
+        IconButton(
+          tooltip: l10n.pairDevices,
+          onPressed: () => showPairingDialog(context, state),
+          icon: const Icon(Icons.qr_code_2),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, controller.text),
-          child: Text(l10n.add),
+        IconButton(
+          tooltip: l10n.settingsTooltip,
+          onPressed: () => showSettingsSheet(context, state),
+          icon: const Icon(Icons.settings_outlined),
+        ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  Widget _buildBottomNav(BuildContext context, AppState state) {
+    final l10n = AppLocalizations.of(context);
+    final unread = state.roomUnreadCount;
+    return NavigationBar(
+      selectedIndex: _tab.index,
+      onDestinationSelected: (i) => _select(AppDestination.values[i]),
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.devices_outlined),
+          selectedIcon: const Icon(Icons.devices_rounded),
+          label: l10n.devicesTab,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.swap_vert_rounded),
+          selectedIcon: const Icon(Icons.swap_vert_rounded),
+          label: l10n.transfers,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.notes_outlined),
+          selectedIcon: const Icon(Icons.notes_rounded),
+          label: l10n.text,
+        ),
+        NavigationDestination(
+          icon: _withUnreadBadge(const Icon(Icons.forum_outlined), unread),
+          selectedIcon: _withUnreadBadge(
+            const Icon(Icons.forum_rounded),
+            unread,
+          ),
+          label: l10n.chatRoom,
         ),
       ],
-    ),
-  );
-  controller.dispose();
-  if (input == null || input.trim().isEmpty) return;
-  final res = state.addPeer(input.trim());
-  if (!context.mounted) return;
-  final ok = res['ok'] == true;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(
-        ok
-            ? l10n.addDeviceRequested(
-                res['address']?.toString() ?? input.trim(),
-              )
-            : l10n.addDeviceInvalid,
+    );
+  }
+
+  Widget _buildPages(AppState state) {
+    return IndexedStack(
+      index: _tab.index,
+      children: [
+        const DevicesPage(),
+        _ScrollPanelPage(child: TransfersPanel(state: state)),
+        _ScrollPanelPage(child: TextPanel(state: state)),
+        ChatRoomPage(
+          state: state,
+          embedded: true,
+          active: _tab == AppDestination.chat,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDropTarget(BuildContext context, AppState state, Widget child) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (detail) {
+        setState(() => _dragging = false);
+        final paths = detail.files
+            .map((f) => f.path)
+            .where((p) => p.isNotEmpty)
+            .toList();
+        chooseDeviceThenSend(context, state, paths);
+      },
+      child: Stack(
+        children: [
+          Positioned.fill(child: child),
+          if (_dragging) Positioned.fill(child: _buildDropOverlay(context)),
+        ],
       ),
-    ),
-  );
-}
+    );
+  }
 
-String _chatRoomTooltip(BuildContext context, AppState state) {
-  final l10n = AppLocalizations.of(context);
-  final total = l10n.roomTotalCount(state.roomMessageCount);
-  final unread = state.roomUnreadCount;
-  return unread > 0
-      ? '${l10n.chatRoom} · $total · ${l10n.roomUnreadCount(unread)}'
-      : '${l10n.chatRoom} · $total';
-}
-
-class _CountChip extends StatelessWidget {
-  final String text;
-  final bool highlight;
-  const _CountChip({required this.text, this.highlight = false});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: highlight
-            ? scheme.primaryContainer
-            : scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        text,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: highlight
-              ? scheme.onPrimaryContainer
-              : scheme.onSurfaceVariant,
-          fontWeight: highlight ? FontWeight.w600 : null,
+  Widget _buildDropOverlay(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        color: scheme.primary.withValues(alpha: 0.06),
+        alignment: Alignment.center,
+        child: Card(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: scheme.primary, width: 1.2),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.file_download_outlined, color: scheme.primary),
+                const SizedBox(width: 12),
+                Text(AppLocalizations.of(context).dropToSend),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Rounded card that highlights this device and the discovery status.
-class _StatusCard extends StatelessWidget {
+class _ScrollPanelPage extends StatelessWidget {
+  final Widget child;
+  const _ScrollPanelPage({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final horizontal = width < 600
+            ? 16.0
+            : width < 1000
+            ? 24.0
+            : 28.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(horizontal, horizontal, horizontal, 32),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Sidebar extends StatelessWidget {
   final AppState state;
-  const _StatusCard({required this.state});
+  final AppDestination selected;
+  final bool extended;
+  final ValueChanged<AppDestination> onSelect;
+  final VoidCallback onPair;
+  final VoidCallback onSettings;
+
+  const _Sidebar({
+    required this.state,
+    required this.selected,
+    required this.extended,
+    required this.onSelect,
+    required this.onPair,
+    required this.onSettings,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final online = state.onlinePeers.length;
+    final l10n = AppLocalizations.of(context);
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final unread = state.roomUnreadCount;
 
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 24,
-              backgroundColor: scheme.primaryContainer,
-              child: Icon(
-                Icons.computer_outlined,
-                color: scheme.onPrimaryContainer,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showStatusCard = constraints.maxHeight >= 560;
+        return Container(
+          width: extended ? 236 : 84,
+          color: scheme.surface,
+          child: Column(
+            crossAxisAlignment: extended
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.center,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  extended ? 18 : 12,
+                  20,
+                  extended ? 18 : 12,
+                  18,
+                ),
+                child: extended
+                    ? Row(
+                        children: [
+                          const BrandMark(size: 32),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.appName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  zh ? 'Shuttle' : '齐达',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Center(child: BrandMark(size: 34)),
               ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    state.deviceName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
+              const SizedBox(height: 4),
+              _SidebarItem(
+                icon: Icons.devices_outlined,
+                selectedIcon: Icons.devices_rounded,
+                label: l10n.devicesTab,
+                selected: selected == AppDestination.devices,
+                extended: extended,
+                onTap: () => onSelect(AppDestination.devices),
+              ),
+              _SidebarItem(
+                icon: Icons.swap_vert_rounded,
+                selectedIcon: Icons.swap_vert_rounded,
+                label: l10n.transfers,
+                selected: selected == AppDestination.transfers,
+                extended: extended,
+                onTap: () => onSelect(AppDestination.transfers),
+              ),
+              _SidebarItem(
+                icon: Icons.notes_outlined,
+                selectedIcon: Icons.notes_rounded,
+                label: l10n.text,
+                selected: selected == AppDestination.text,
+                extended: extended,
+                onTap: () => onSelect(AppDestination.text),
+              ),
+              _SidebarItem(
+                icon: Icons.forum_outlined,
+                selectedIcon: Icons.forum_rounded,
+                label: l10n.chatRoom,
+                selected: selected == AppDestination.chat,
+                extended: extended,
+                badgeCount: unread,
+                onTap: () => onSelect(AppDestination.chat),
+              ),
+              const Spacer(),
+              if (extended)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _Pill(text: AppLocalizations.of(context).thisDevice),
-                      _Pill(text: platformLabel(state.platform)),
-                      _Pill(text: state.room),
+                      if (showStatusCard) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.55,
+                              ),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.meeting_room_outlined,
+                                    size: 15,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      state.room,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              DiscoveryStatusPill(
+                                online: state.onlinePeers.length,
+                                scanning: state.scanning,
+                                timedOut: state.scanTimedOut,
+                                expand: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      FilledButton.tonalIcon(
+                        onPressed: onPair,
+                        icon: const Icon(Icons.qr_code_2, size: 18),
+                        label: Text(l10n.pairDevices),
+                      ),
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        onPressed: onSettings,
+                        icon: const Icon(Icons.settings_outlined, size: 18),
+                        label: Text(l10n.settings),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ChatRoomPage(state: state),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    children: [
+                      IconButton(
+                        tooltip: l10n.pairDevices,
+                        onPressed: onPair,
+                        icon: const Icon(Icons.qr_code_2),
                       ),
-                    ),
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.forum_outlined, size: 17),
-                            const SizedBox(width: 6),
-                            Text(AppLocalizations.of(context).chatRoom),
-                          ],
-                        ),
-                        _CountChip(
-                          text: AppLocalizations.of(context)
-                              .roomTotalCount(state.roomMessageCount),
-                        ),
-                        if (state.roomUnreadCount > 0)
-                          _CountChip(
-                            text: AppLocalizations.of(context)
-                                .roomUnreadCount(state.roomUnreadCount),
-                            highlight: true,
-                          ),
-                      ],
-                    ),
+                      IconButton(
+                        tooltip: l10n.settingsTooltip,
+                        onPressed: onSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            _StatusPill(
-              online: online,
-              scanning: state.scanning,
-              timedOut: state.scanTimedOut,
-            ),
-          ],
-        ),
-      ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
-class _StatusPill extends StatelessWidget {
-  final int online;
-  final bool scanning;
-  final bool timedOut;
-  const _StatusPill({
-    required this.online,
-    required this.scanning,
-    required this.timedOut,
+class _SidebarItem extends StatelessWidget {
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final bool extended;
+  final int badgeCount;
+  final VoidCallback onTap;
+  const _SidebarItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.extended,
+    this.badgeCount = 0,
+    required this.onTap,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context);
-    final searching = online == 0 && scanning;
-    final label = online > 0
-        ? l10n.onlineCount(online)
-        : searching
-        ? l10n.searchingDevices
-        : l10n.noDevicesFound;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (searching)
-            SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: scheme.primary,
-              ),
-            )
-          else if (online > 0)
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                shape: BoxShape.circle,
-              ),
-            )
-          else
-            Icon(
-              timedOut
-                  ? Icons.wifi_tethering_off_outlined
-                  : Icons.wifi_tethering_outlined,
-              size: 15,
-              color: scheme.onSurfaceVariant,
-            ),
-          const SizedBox(width: 8),
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-        ],
-      ),
-    );
-  }
-}
-
-class _Pill extends StatelessWidget {
-  final String text;
-  const _Pill({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: scheme.onSurfaceVariant),
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final int count;
-  final Widget? trailing;
-  const _SectionHeader({required this.title, this.count = 0, this.trailing});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Row(
-      children: [
-        Text(title, style: theme.textTheme.titleMedium),
-        if (count > 0) ...[
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text('$count', style: theme.textTheme.labelSmall),
-          ),
-        ],
-        const Spacer(),
-        ?trailing,
-      ],
+    final fg = selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    final iconWidget = _withUnreadBadge(
+      Icon(selected ? selectedIcon : icon, size: 21, color: fg),
+      badgeCount,
     );
-  }
-}
-
-class _DevicesSection extends StatelessWidget {
-  final AppState state;
-  const _DevicesSection({required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final peers = state.peers;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionHeader(
-          title: l10n.nearbyDevices,
-          count: peers.length,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: l10n.addDevice,
-                onPressed: () => _showAddDeviceDialog(context, state),
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.add_link, size: 20),
-              ),
-              IconButton(
-                tooltip: l10n.scanNow,
-                onPressed: state.scanNow,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.refresh, size: 20),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (peers.isEmpty)
-          state.scanning
-              ? _EmptyCard(
-                  icon: Icons.wifi_tethering_outlined,
-                  text: l10n.scanningLan,
-                  spinner: true,
-                )
-              : _EmptyCard(
-                  icon: Icons.wifi_tethering_off_outlined,
-                  text: l10n.scanBackedOff,
-                  action: TextButton.icon(
-                    onPressed: state.scanNow,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: Text(l10n.scanNow),
-                  ),
-                )
-        else
-          LayoutBuilder(
-            builder: (context, c) {
-              final cardWidth = c.maxWidth >= 640 ? 300.0 : c.maxWidth;
-              return Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  for (final p in peers)
-                    SizedBox(
-                      width: cardWidth,
-                      child: DeviceCard(peer: p, state: state),
-                    ),
-                ],
-              );
-            },
-          ),
-      ],
-    );
-  }
-}
-
-class _EmptyCard extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  final bool spinner;
-  final Widget? action;
-  const _EmptyCard({
-    required this.icon,
-    required this.text,
-    this.spinner = false,
-    this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      shape: RoundedRectangleBorder(
+    final item = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: extended ? 10 : 14,
+        vertical: 2,
+      ),
+      child: Material(
+        color: selected ? scheme.primaryContainer : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-        child: Center(
-          child: Column(
-            children: [
-              if (spinner)
-                const SizedBox(
-                  width: 26,
-                  height: 26,
-                  child: CircularProgressIndicator(strokeWidth: 3),
-                )
-              else
-                Icon(icon, size: 26, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(height: 12),
-              Text(
-                text,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              if (action != null) ...[const SizedBox(height: 8), action!],
-            ],
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: SizedBox(
+            height: 44,
+            child: extended
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        iconWidget,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: selected
+                                  ? scheme.onPrimaryContainer
+                                  : scheme.onSurface,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Center(child: iconWidget),
           ),
         ),
       ),
     );
+    if (extended) return item;
+    return Tooltip(message: label, child: item);
   }
 }
 
-class _FatalError extends StatelessWidget {
-  final String message;
-  const _FatalError({required this.message});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
-            const SizedBox(height: 16),
-            Text(
-              AppLocalizations.of(context).coreStartFailed,
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 10),
-            SelectableText(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+Widget _withUnreadBadge(Widget icon, int count) {
+  if (count <= 0) return icon;
+  return Badge(label: Text(count > 99 ? '99+' : '$count'), child: icon);
 }

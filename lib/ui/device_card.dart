@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../bridge/models.dart';
-import '../state/app_state.dart';
 import '../l10n/app_localizations.dart';
+import '../state/app_state.dart';
 import 'actions.dart';
 import 'text_dialog.dart';
 
@@ -19,23 +19,29 @@ class DeviceCard extends StatelessWidget {
     final online = peer.online;
 
     return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 22,
-                  backgroundColor: scheme.surfaceContainerHighest,
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: online
+                        ? scheme.primaryContainer
+                        : scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
                   child: Icon(
                     platformIcon(peer.platform),
-                    color: scheme.onSurfaceVariant,
+                    size: 23,
+                    color: online
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -43,45 +49,64 @@ class DeviceCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        peer.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              peer.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (state.isTrustedDevice(peer.id)) ...[
+                            const SizedBox(width: 5),
+                            Tooltip(
+                              message: l10n.trustedDevices,
+                              child: Icon(
+                                Icons.verified_user_rounded,
+                                size: 15,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Tooltip(
                         message: peer.addresses.join('\n'),
-                        child: Text(
-                          online
-                              ? '${platformLabel(peer.platform)} · ${peer.addresses.join(' · ')}'
-                              : l10n.offline,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: online
+                                    ? scheme.primary
+                                    : scheme.outlineVariant,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                online
+                                    ? _addressSummary(peer, l10n.offline)
+                                    : l10n.offline,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-                if (state.isTrustedDevice(peer.id))
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Tooltip(
-                      message: l10n.trustedDevices,
-                      child: Icon(
-                        Icons.verified_user_outlined,
-                        size: 16,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                Icon(
-                  online ? Icons.circle : Icons.circle_outlined,
-                  size: 10,
-                  color: online ? scheme.primary : scheme.outlineVariant,
                 ),
               ],
             ),
@@ -90,33 +115,75 @@ class DeviceCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
                     onPressed: online
                         ? () => pickAndSend(context, state, peer)
                         : null,
                     icon: const Icon(Icons.upload_file_outlined, size: 18),
-                    label: Text(l10n.sendFiles),
+                    label: Text(
+                      l10n.sendFiles,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.outlined(
+                _SmallActionButton(
                   tooltip: l10n.sendText,
                   onPressed: online
                       ? () => showComposeTextDialog(context, state, peer: peer)
                       : null,
-                  icon: const Icon(Icons.notes_outlined, size: 20),
+                  icon: Icons.notes_rounded,
                 ),
-                const SizedBox(width: 8),
-                IconButton.outlined(
+                const SizedBox(width: 6),
+                _SmallActionButton(
                   tooltip: l10n.sendFolder,
                   onPressed: online
                       ? () => pickFolderAndSend(context, state, peer)
                       : null,
-                  icon: const Icon(Icons.folder_outlined, size: 20),
+                  icon: Icons.folder_outlined,
                 ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+String _addressSummary(PeerInfo peer, String offline) {
+  if (peer.addresses.isEmpty) return platformLabel(peer.platform);
+  final first = peer.addresses.first;
+  final more = peer.addresses.length > 1
+      ? ' +${peer.addresses.length - 1}'
+      : '';
+  return '${platformLabel(peer.platform)} · $first$more';
+}
+
+class _SmallActionButton extends StatelessWidget {
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final IconData icon;
+  const _SmallActionButton({
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton.outlined(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 19),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(40, 40),
+        padding: EdgeInsets.zero,
+        fixedSize: const Size(40, 40),
       ),
     );
   }

@@ -7,6 +7,7 @@ import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import 'actions.dart';
+import 'common.dart';
 import 'text_dialog.dart';
 
 class TextPanel extends StatelessWidget {
@@ -15,59 +16,49 @@ class TextPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final texts = state.texts.where((t) => t.room.isEmpty).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Text(l10n.text, style: theme.textTheme.titleMedium),
-            if (texts.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(999),
+        SectionHeader(
+          title: l10n.text,
+          count: texts.length,
+          trailing: texts.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: l10n.clear,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: state.clearTexts,
+                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
                 ),
-                child: Text(
-                  '${texts.length}',
-                  style: theme.textTheme.labelSmall,
-                ),
-              ),
-            ],
-          ],
         ),
-        const SizedBox(height: 4),
-        Row(
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            TextButton.icon(
+            FilledButton.tonalIcon(
               onPressed: () => _compose(context),
               icon: const Icon(Icons.edit_outlined, size: 18),
               label: Text(l10n.composeText),
             ),
-            const SizedBox(width: 4),
-            TextButton.icon(
+            OutlinedButton.icon(
               onPressed: () => _pasteAndSend(context),
-              icon: const Icon(Icons.content_paste_go, size: 18),
+              icon: const Icon(Icons.content_paste_go_rounded, size: 18),
               label: Text(l10n.pasteAndSend),
             ),
-            const Spacer(),
-            if (texts.isNotEmpty)
-              IconButton(
-                tooltip: l10n.clear,
-                visualDensity: VisualDensity.compact,
-                onPressed: state.clearTexts,
-                icon: const Icon(Icons.delete_outline, size: 20),
-              ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 14),
         if (texts.isEmpty)
-          _EmptyTexts(text: l10n.noTexts)
+          EmptyState(
+            icon: Icons.notes_outlined,
+            title: l10n.noTexts,
+            description: l10n.noTextsHint,
+            minHeight: 220,
+          )
         else
           for (final t in texts) _TextCard(state: state, text: t),
       ],
@@ -83,6 +74,11 @@ class TextPanel extends StatelessWidget {
   Future<void> _pasteAndSend(BuildContext context) async {
     final l10n = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    SnackBar bar(String message) => SnackBar(
+      width: wide ? 460 : null,
+      content: Text(message, maxLines: 3, overflow: TextOverflow.ellipsis),
+    );
     ClipboardData? data;
     try {
       data = await Clipboard.getData(Clipboard.kTextPlain);
@@ -92,11 +88,11 @@ class TextPanel extends StatelessWidget {
     if (!context.mounted) return;
     final text = data?.text;
     if (text == null || text.trim().isEmpty) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.clipboardEmpty)));
+      messenger.showSnackBar(bar(l10n.clipboardEmpty));
       return;
     }
     if (utf8.encode(text).length > kMaxTextBytes) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.textTooLarge)));
+      messenger.showSnackBar(bar(l10n.textTooLarge));
       return;
     }
     final peer = await pickOnlinePeer(context, state);
@@ -104,44 +100,7 @@ class TextPanel extends StatelessWidget {
     state.sendText(peer.id, text);
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(l10n.sendingTo(peer.name))));
-  }
-}
-
-class _EmptyTexts extends StatelessWidget {
-  final String text;
-  const _EmptyTexts({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(
-                Icons.notes_outlined,
-                size: 26,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                text,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+      ..showSnackBar(bar(l10n.sendingTo(peer.name)));
   }
 }
 
@@ -162,62 +121,90 @@ class _TextCard extends StatelessWidget {
         : l10n.receivedFrom(text.peerName);
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
+      margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(
-                text.isError
-                    ? Icons.error_outline
-                    : text.isSend
-                    ? Icons.arrow_upward
-                    : Icons.arrow_downward,
-                size: 18,
-                color: text.isError ? scheme.error : scheme.onSurfaceVariant,
-              ),
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: text.isError
+                        ? scheme.errorContainer.withValues(alpha: 0.55)
+                        : scheme.primaryContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    text.isError
+                        ? Icons.error_outline_rounded
+                        : text.isSend
+                        ? Icons.arrow_upward_rounded
+                        : Icons.arrow_downward_rounded,
+                    size: 18,
+                    color: text.isError
+                        ? scheme.error
+                        : scheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        who,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (time.isNotEmpty)
+                        Text(
+                          time,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.edit,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _edit(context),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+                IconButton(
+                  tooltip: l10n.copy,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _copy(context),
+                  icon: const Icon(Icons.copy_rounded, size: 17),
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 46, right: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          who,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                      Text(
-                        time,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
                   Text(
                     text.text,
-                    maxLines: 5,
+                    maxLines: 6,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
+                    style: theme.textTheme.bodyMedium?.copyWith(
                       color: text.isError ? scheme.error : scheme.onSurface,
+                      height: 1.35,
                     ),
                   ),
                   if (text.isError && text.error != null) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       text.error!,
                       maxLines: 2,
@@ -229,18 +216,6 @@ class _TextCard extends StatelessWidget {
                   ],
                 ],
               ),
-            ),
-            IconButton(
-              tooltip: l10n.edit,
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _edit(context),
-              icon: const Icon(Icons.edit_outlined, size: 18),
-            ),
-            IconButton(
-              tooltip: l10n.copy,
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _copy(context),
-              icon: const Icon(Icons.copy, size: 18),
             ),
           ],
         ),
@@ -274,9 +249,7 @@ class _TextCard extends StatelessWidget {
       return;
     }
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(l10n.copied)));
+    showToast(context, l10n.copied);
   }
 
   String _formatTime(int ms) {

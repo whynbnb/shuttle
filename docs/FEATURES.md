@@ -110,6 +110,10 @@ See also: [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) ·
 
 - Flutter UI for macOS, Windows, Linux, Android and iOS targets; Android APK is
   built for `arm64-v8a`.
+- **Responsive layout:** phones use compact top-bar actions and bottom
+  navigation, while tablets and desktop windows switch to a persistent sidebar
+  with a multi-column device grid, centered content widths, dialog-style
+  settings/peer pickers, and width-bounded chat bubbles and composer.
 - UI language follows System / 中文 / English.
 - Sensible device naming on Android via a native method channel, with a
   loopback-name repair fallback in Dart and hostnames on desktop.

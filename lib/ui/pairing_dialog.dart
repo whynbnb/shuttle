@@ -5,6 +5,7 @@ import 'package:pretty_qr_code/pretty_qr_code.dart';
 import '../l10n/app_localizations.dart';
 import '../pairing.dart';
 import '../state/app_state.dart';
+import 'common.dart';
 
 Future<void> showPairingDialog(BuildContext context, AppState state) {
   return showDialog<void>(
@@ -43,12 +44,10 @@ class _PairingDialogState extends State<_PairingDialog> {
     }
     if (!mounted) return;
     if (added > 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l10n.pairAdded(added))));
+      showToast(context, l10n.pairAdded(added));
       Navigator.of(context).maybePop();
     } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l10n.qrInvalid)));
+      showToast(context, l10n.qrInvalid);
     }
   }
 

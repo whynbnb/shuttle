@@ -14,6 +14,7 @@
   "delete": "删除",
   "roomOnlineMembers": "房间内 {count} 人在线",
   "roomEmpty": "暂无消息，打个招呼吧",
+  "roomEmptyHint": "房间内共享的消息和文件会显示在这里。",
   "roomInputHint": "输入房间消息…",
   "noRoomMembers": "聊天室暂无其他在线成员",
   "roomSendFailed": "发送失败",
@@ -30,7 +31,9 @@
   "languageChinese": "中文",
   "languageEnglish": "English",
 
+  "devicesTab": "设备",
   "nearbyDevices": "附近设备",
+  "noDevicesHint": "请确认对方设备在同一网络，或手动添加设备。",
   "scanningLan": "正在搜索局域网设备…",
   "searchingDevices": "正在搜索设备…",
   "noDevicesFound": "未找到设备",
@@ -52,6 +55,7 @@
 
   "transfers": "传输记录",
   "noTransfers": "暂无传输",
+  "noTransfersHint": "发送和接收的文件会显示在这里。",
   "completedSize": "已完成 · {size}",
   "progressLine": "{done} / {total} · {speed}",
   "transferFailed": "传输失败",
@@ -88,6 +92,7 @@
   "clipboardEmpty": "剪贴板为空",
   "textTooLarge": "文本过大（上限 1 MB）",
   "noTexts": "暂无文本",
+  "noTextsHint": "可以向附近设备发送文本或粘贴内容。",
   "textHint": "输入或粘贴文本…",
   "clear": "清空",
   "chooseDevice": "选择设备",

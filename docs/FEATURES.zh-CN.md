@@ -83,6 +83,8 @@
 
 - Flutter 界面支持 macOS、Windows、Linux、Android 与 iOS；Android APK 目标为
   `arm64-v8a`。
+- **响应式布局**：手机使用紧凑顶栏与底部导航；平板和桌面窗口切换为常驻侧边栏、
+  多列设备网格、限宽居中内容、对话框式设置/设备选择，以及限宽的聊天气泡与输入区。
 - 界面语言支持跟随系统 / 中文 / English。
 - Android 通过原生 MethodChannel 获取有意义的设备名，Dart 侧带回环地址名称修复兜底，
   桌面使用主机名。

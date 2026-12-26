@@ -170,6 +170,12 @@ abstract class AppLocalizations {
   /// **'No messages yet. Say hello!'**
   String get roomEmpty;
 
+  /// No description provided for @roomEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages and files shared in this room will appear here.'**
+  String get roomEmptyHint;
+
   /// No description provided for @roomInputHint.
   ///
   /// In en, this message translates to:
@@ -260,11 +266,23 @@ abstract class AppLocalizations {
   /// **'English'**
   String get languageEnglish;
 
+  /// No description provided for @devicesTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices'**
+  String get devicesTab;
+
   /// No description provided for @nearbyDevices.
   ///
   /// In en, this message translates to:
   /// **'Nearby devices'**
   String get nearbyDevices;
+
+  /// No description provided for @noDevicesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Make sure the other device is on the same network, or add it manually.'**
+  String get noDevicesHint;
 
   /// No description provided for @scanningLan.
   ///
@@ -385,6 +403,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No transfers yet'**
   String get noTransfers;
+
+  /// No description provided for @noTransfersHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent and received files will show up here.'**
+  String get noTransfersHint;
 
   /// No description provided for @completedSize.
   ///
@@ -577,6 +601,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No text yet'**
   String get noTexts;
+
+  /// No description provided for @noTextsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Send text snippets or paste from the clipboard.'**
+  String get noTextsHint;
 
   /// No description provided for @textHint.
   ///

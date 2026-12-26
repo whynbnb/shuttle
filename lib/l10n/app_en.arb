@@ -17,6 +17,7 @@
   "roomOnlineMembers": "{count} online in room",
   "@roomOnlineMembers": { "placeholders": { "count": { "type": "int" } } },
   "roomEmpty": "No messages yet. Say hello!",
+  "roomEmptyHint": "Messages and files shared in this room will appear here.",
   "roomInputHint": "Message the room…",
   "noRoomMembers": "No one else is online in this room",
   "roomSendFailed": "Failed to send",
@@ -33,7 +34,9 @@
   "languageChinese": "中文",
   "languageEnglish": "English",
 
+  "devicesTab": "Devices",
   "nearbyDevices": "Nearby devices",
+  "noDevicesHint": "Make sure the other device is on the same network, or add it manually.",
   "scanningLan": "Scanning the local network…",
   "searchingDevices": "Searching for devices…",
   "noDevicesFound": "No devices found",
@@ -56,6 +59,7 @@
 
   "transfers": "Transfers",
   "noTransfers": "No transfers yet",
+  "noTransfersHint": "Sent and received files will show up here.",
   "completedSize": "Completed · {size}",
   "@completedSize": { "placeholders": { "size": { "type": "String" } } },
   "progressLine": "{done} / {total} · {speed}",
@@ -124,6 +128,7 @@
   "clipboardEmpty": "Clipboard is empty",
   "textTooLarge": "Text is too large (max 1 MB)",
   "noTexts": "No text yet",
+  "noTextsHint": "Send text snippets or paste from the clipboard.",
   "textHint": "Type or paste text…",
   "clear": "Clear",
   "chooseDevice": "Choose a device",

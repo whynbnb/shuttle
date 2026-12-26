@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,10 +9,25 @@ import 'package:url_launcher/url_launcher.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import 'common.dart';
 
 class ChatRoomPage extends StatefulWidget {
   final AppState state;
-  const ChatRoomPage({super.key, required this.state});
+
+  /// When true the page is hosted inside the responsive home shell and does
+  /// not create its own [Scaffold] or app bar.
+  final bool embedded;
+
+  /// Whether the room is currently the visible destination. Used by the
+  /// embedded shell to only clear unread counters while the room is on screen.
+  final bool active;
+
+  const ChatRoomPage({
+    super.key,
+    required this.state,
+    this.embedded = false,
+    this.active = true,
+  });
 
   @override
   State<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -24,14 +40,36 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.state.setRoomVisible(widget.state.room);
-    });
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.active) {
+          widget.state.setRoomVisible(widget.state.room);
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatRoomPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) {
+      if (widget.active) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.active) {
+            widget.state.setRoomVisible(widget.state.room);
+          }
+        });
+      } else {
+        widget.state.setRoomVisible(null);
+      }
+    }
   }
 
   @override
   void dispose() {
-    widget.state.setRoomVisible(null);
+    if (widget.active) {
+      widget.state.setRoomVisible(null);
+    }
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -39,9 +77,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showToast(context, message);
   }
 
   void _sendText() {
@@ -58,6 +94,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     _input.clear();
+    if (_scroll.hasClients) {
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   Future<void> _pickFiles() async {
@@ -101,13 +144,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       listenable: widget.state,
       builder: (context, _) {
         final state = widget.state;
-        final theme = Theme.of(context);
         final l10n = AppLocalizations.of(context);
-        final messages = state.roomMessages
-            .where((m) => m.room == state.room)
-            .toList();
-        final online = state.onlineRoomPeers;
-
+        final content = _ChatContent(
+          state: state,
+          input: _input,
+          scroll: _scroll,
+          onSendText: _sendText,
+          onPickFiles: _pickFiles,
+          onPickFolder: _pickFolder,
+          embedded: widget.embedded,
+        );
+        if (widget.embedded) return content;
+        final theme = Theme.of(context);
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 16,
@@ -126,223 +174,374 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               ],
             ),
             actions: [
-              PopupMenuButton<String>(
-                onSelected: (value) async {
-                  if (value == 'export') {
-                    final path = state.exportRoomHistory();
-                    _toast(
-                      path == null
-                          ? l10n.roomSendFailed
-                          : l10n.roomExported(path),
-                    );
-                  } else if (value == 'clear') {
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: Text(l10n.roomClearConfirmTitle),
-                        content: Text(l10n.roomClearConfirmBody),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: Text(l10n.cancel),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: Text(l10n.clear),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (ok == true) {
-                      state.clearRoomHistory();
-                      _toast(l10n.roomCleared);
-                    }
-                  }
-                },
-                itemBuilder: (ctx) => [
-                  PopupMenuItem(
-                    value: 'export',
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.file_download_outlined),
-                      title: Text(l10n.roomMenuExport),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'clear',
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.delete_sweep_outlined),
-                      title: Text(l10n.roomMenuClear),
-                    ),
-                  ),
-                ],
-              ),
+              _RoomMenuButton(state: state, onMessage: _toast),
+              const SizedBox(width: 4),
             ],
           ),
-          body: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(color: theme.colorScheme.outlineVariant),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.people_outline,
-                          size: 16,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          l10n.roomOnlineMembers(online.length),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (online.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final p in online)
-                              Container(
-                                margin: const EdgeInsets.only(right: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      theme.colorScheme.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  p.name,
-                                  style: theme.textTheme.labelSmall,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              Expanded(
-                child: messages.isEmpty
-                    ? _EmptyRoom(text: l10n.roomEmpty)
-                    : ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                        itemCount: messages.length,
-                        itemBuilder: (context, index) {
-                          final m = messages[messages.length - 1 - index];
-                          return _RoomBubble(
-                            key: ValueKey('${m.kind}:${m.id}'),
-                            message: m,
-                            state: state,
-                          );
-                        },
-                      ),
-              ),
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: theme.colorScheme.outlineVariant),
-                  ),
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        IconButton(
-                          tooltip: l10n.sendFiles,
-                          onPressed: _pickFiles,
-                          icon: const Icon(Icons.attach_file),
-                        ),
-                        IconButton(
-                          tooltip: l10n.sendFolder,
-                          onPressed: _pickFolder,
-                          icon: const Icon(Icons.folder_outlined),
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _input,
-                            minLines: 1,
-                            maxLines: 4,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            decoration: InputDecoration(
-                              hintText: l10n.roomInputHint,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton.filled(
-                          tooltip: l10n.send,
-                          onPressed: _sendText,
-                          icon: const Icon(Icons.send),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          body: content,
         );
       },
     );
   }
 }
 
-class _EmptyRoom extends StatelessWidget {
-  final String text;
-  const _EmptyRoom({required this.text});
+class _ChatContent extends StatelessWidget {
+  final AppState state;
+  final TextEditingController input;
+  final ScrollController scroll;
+  final VoidCallback onSendText;
+  final VoidCallback onPickFiles;
+  final VoidCallback onPickFolder;
+  final bool embedded;
+
+  const _ChatContent({
+    required this.state,
+    required this.input,
+    required this.scroll,
+    required this.onSendText,
+    required this.onPickFiles,
+    required this.onPickFolder,
+    required this.embedded,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.forum_outlined,
-            size: 30,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            text,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+    final l10n = AppLocalizations.of(context);
+    final messages = state.roomMessages
+        .where((m) => m.room == state.room)
+        .toList();
+    final online = state.onlineRoomPeers;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final horizontal = width < 600
+            ? 16.0
+            : width < 1000
+            ? 24.0
+            : 28.0;
+
+        final header = Container(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+              ),
             ),
           ),
-        ],
+          padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 980),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.forum_outlined,
+                          size: 20,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              embedded ? state.room : l10n.chatRoom,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              l10n.roomOnlineMembers(online.length),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (embedded)
+                        _RoomMenuButton(
+                          state: state,
+                          onMessage: (msg) => showToast(context, msg),
+                        ),
+                    ],
+                  ),
+                  if (online.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final p in online)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InfoPill(
+                                text: p.name,
+                                icon: Icons.person_outline_rounded,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final composer = Container(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            border: Border(
+              top: BorderSide(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(horizontal, 10, horizontal, 10),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 980),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: l10n.sendFiles,
+                        icon: const Icon(Icons.attach_file_rounded),
+                        onSelected: (v) {
+                          if (v == 'files') onPickFiles();
+                          if (v == 'folder') onPickFolder();
+                        },
+                        itemBuilder: (ctx) => [
+                          PopupMenuItem(
+                            value: 'files',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.upload_file_outlined),
+                              title: Text(l10n.sendFiles),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'folder',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.folder_outlined),
+                              title: Text(l10n.sendFolder),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(width: 2),
+                      Expanded(
+                        child: TextField(
+                          controller: input,
+                          minLines: 1,
+                          maxLines: 4,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          decoration: InputDecoration(
+                            hintText: l10n.roomInputHint,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: l10n.send,
+                        onPressed: onSendText,
+                        icon: const Icon(Icons.send_rounded, size: 19),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(44, 44),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        return Column(
+          children: [
+            if (embedded) header,
+            Expanded(
+              child: messages.isEmpty
+                  ? _EmptyRoom(
+                      text: l10n.roomEmpty,
+                      hint: l10n.roomEmptyHint,
+                    )
+                  : Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 980),
+                        child: ListView.builder(
+                          controller: scroll,
+                          reverse: true,
+                          padding: EdgeInsets.fromLTRB(
+                            horizontal,
+                            16,
+                            horizontal,
+                            10,
+                          ),
+                          itemCount: messages.length,
+                          itemBuilder: (context, index) {
+                            final m = messages[messages.length - 1 - index];
+                            return _RoomBubble(
+                              key: ValueKey('${m.kind}:${m.id}'),
+                              message: m,
+                              state: state,
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+            ),
+            composer,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _RoomMenuButton extends StatelessWidget {
+  final AppState state;
+  final void Function(String message) onMessage;
+  const _RoomMenuButton({required this.state, required this.onMessage});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert_rounded),
+      onSelected: (value) async {
+        if (value == 'export') {
+          final path = state.exportRoomHistory();
+          onMessage(
+            path == null ? l10n.roomSendFailed : l10n.roomExported(path),
+          );
+        } else if (value == 'clear') {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.roomClearConfirmTitle),
+              content: Text(l10n.roomClearConfirmBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.clear),
+                ),
+              ],
+            ),
+          );
+          if (ok == true) {
+            state.clearRoomHistory();
+            onMessage(l10n.roomCleared);
+          }
+        }
+      },
+      itemBuilder: (ctx) => [
+        PopupMenuItem(
+          value: 'export',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.file_download_outlined),
+            title: Text(l10n.roomMenuExport),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'clear',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.delete_sweep_outlined),
+            title: Text(l10n.roomMenuClear),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmptyRoom extends StatelessWidget {
+  final String text;
+  final String hint;
+  const _EmptyRoom({required this.text, required this.hint});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer.withValues(alpha: 0.65),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.forum_outlined,
+                size: 30,
+                color: scheme.onPrimaryContainer,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -373,7 +572,7 @@ class _RoomBubble extends StatelessWidget {
       opened = false;
     }
     if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(dir)));
+      showToast(context, dir);
     }
   }
 
@@ -384,73 +583,93 @@ class _RoomBubble extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final isSend = message.isSend;
     final mine = scheme.primaryContainer;
-    final theirs = scheme.surfaceContainerHighest;
-    final width = MediaQuery.of(context).size.width * 0.78;
+    final theirs = scheme.surfaceContainerHigh;
+    final maxBubbleWidth = math.min(
+      560.0,
+      MediaQuery.sizeOf(context).width * 0.78,
+    );
 
-    return Align(
-      alignment: isSend ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        constraints: BoxConstraints(maxWidth: width),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        decoration: BoxDecoration(
-          color: isSend ? mine : theirs,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: Radius.circular(isSend ? 14 : 4),
-            bottomRight: Radius.circular(isSend ? 4 : 14),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Align(
+        alignment: isSend ? Alignment.centerRight : Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 11),
+            decoration: BoxDecoration(
+              color: isSend ? mine : theirs,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(16),
+                topRight: const Radius.circular(16),
+                bottomLeft: Radius.circular(isSend ? 16 : 4),
+                bottomRight: Radius.circular(isSend ? 4 : 16),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Text(
-                    isSend ? l10n.you : message.senderName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        isSend ? l10n.you : message.senderName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: isSend
+                              ? scheme.onPrimaryContainer.withValues(
+                                  alpha: 0.8,
+                                )
+                              : scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _time(message.at),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: isSend
+                            ? scheme.onPrimaryContainer.withValues(alpha: 0.7)
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      tooltip: l10n.delete,
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      iconSize: 16,
+                      color: isSend
+                          ? scheme.onPrimaryContainer.withValues(alpha: 0.7)
+                          : scheme.onSurfaceVariant.withValues(alpha: 0.8),
+                      onPressed: () => state.deleteRoomMessage(message),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  _time(message.at),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 2),
-                IconButton(
-                  tooltip: l10n.delete,
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 26,
-                    minHeight: 26,
-                  ),
-                  iconSize: 16,
-                  onPressed: () => state.deleteRoomMessage(message),
-                  icon: const Icon(Icons.delete_outline),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: message.kind == 'text'
+                      ? _TextBody(message: message, isMine: isSend)
+                      : _FileBody(
+                          message: message,
+                          state: state,
+                          isMine: isSend,
+                          onOpenFolder: (path) => _openFolder(context, path),
+                        ),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            if (message.kind == 'text')
-              _TextBody(message: message)
-            else
-              _FileBody(
-                message: message,
-                state: state,
-                onOpenFolder: (path) => _openFolder(context, path),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -459,13 +678,19 @@ class _RoomBubble extends StatelessWidget {
 
 class _TextBody extends StatelessWidget {
   final RoomMessage message;
-  const _TextBody({required this.message});
+  final bool isMine;
+  const _TextBody({required this.message, required this.isMine});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isError = message.status == 'error';
+    final bodyColor = isError
+        ? scheme.error
+        : isMine
+        ? scheme.onPrimaryContainer
+        : scheme.onSurface;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -473,20 +698,23 @@ class _TextBody extends StatelessWidget {
         SelectableText(
           message.text,
           style: theme.textTheme.bodyMedium?.copyWith(
-            color: isError ? scheme.error : scheme.onSurface,
+            color: bodyColor,
+            height: 1.35,
           ),
         ),
         if (message.status == 'waiting') ...[
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
           Text(
             AppLocalizations.of(context).waitingForPeer,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+              color: isMine
+                  ? scheme.onPrimaryContainer.withValues(alpha: 0.75)
+                  : scheme.onSurfaceVariant,
             ),
           ),
         ],
         if (isError && message.error != null && message.error!.isNotEmpty) ...[
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
           Text(
             message.error!,
             style: theme.textTheme.labelSmall?.copyWith(color: scheme.error),
@@ -500,10 +728,12 @@ class _TextBody extends StatelessWidget {
 class _FileBody extends StatelessWidget {
   final RoomMessage message;
   final AppState state;
+  final bool isMine;
   final void Function(String path) onOpenFolder;
   const _FileBody({
     required this.message,
     required this.state,
+    required this.isMine,
     required this.onOpenFolder,
   });
 
@@ -578,6 +808,10 @@ class _FileBody extends StatelessWidget {
         (related.isEmpty || related.every((t) => t.isDone)) &&
         openPath != null;
     final canCancel = isSend && related.any((t) => t.isActive);
+    final fg = isMine ? scheme.onPrimaryContainer : scheme.onSurface;
+    final muted = isMine
+        ? scheme.onPrimaryContainer.withValues(alpha: 0.75)
+        : scheme.onSurfaceVariant;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -591,7 +825,7 @@ class _FileBody extends StatelessWidget {
                   ? Icons.folder_outlined
                   : Icons.insert_drive_file_outlined,
               size: 22,
-              color: scheme.onSurfaceVariant,
+              color: fg,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -603,21 +837,17 @@ class _FileBody extends StatelessWidget {
                       f.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: fg),
                     ),
                   if (message.files.length > 3)
                     Text(
                       l10n.filesCount(message.files.length),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: theme.textTheme.labelSmall?.copyWith(color: muted),
                     ),
                   const SizedBox(height: 2),
                   Text(
                     '${l10n.filesCount(message.files.length)} · ${formatBytes(totalSize)}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: theme.textTheme.labelSmall?.copyWith(color: muted),
                   ),
                 ],
               ),
@@ -646,8 +876,8 @@ class _FileBody extends StatelessWidget {
           const SizedBox(height: 6),
           LinearProgressIndicator(
             value: progress,
-            minHeight: 3,
-            borderRadius: BorderRadius.circular(2),
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(999),
           ),
         ],
         if (statusText.isNotEmpty) ...[
@@ -661,7 +891,7 @@ class _FileBody extends StatelessWidget {
                   (message.status == 'error' ||
                       related.any((t) => t.status == 'error'))
                   ? scheme.error
-                  : scheme.onSurfaceVariant,
+                  : muted,
             ),
           ),
         ],
