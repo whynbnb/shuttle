@@ -43,7 +43,7 @@ class ShuttleForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val text = intent?.getStringExtra("text")?.takeIf { it.isNotBlank() }
-            ?: "Transferring files / 正在传输"
+            ?: getString(R.string.transferring_files)
         val notification = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -72,10 +72,10 @@ class ShuttleForegroundService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Transfers",
+            getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shuttle file transfers in progress"
+            description = getString(R.string.notification_channel_description)
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -100,7 +100,7 @@ class ShuttleForegroundService : Service() {
         }
         builder
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Shuttle")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

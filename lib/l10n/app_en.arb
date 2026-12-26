@@ -1,6 +1,8 @@
 {
   "@@locale": "en",
 
+  "appName": "Shutter",
+
   "settings": "Settings",
   "thisDevice": "This device",
   "deviceName": "Device name",

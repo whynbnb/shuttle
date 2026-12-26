@@ -1,5 +1,6 @@
 #include "my_application.h"
 
+#include <cstring>
 #include <limits.h>
 #include <unistd.h>
 
@@ -9,6 +10,17 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+
+static const char* app_display_name() {
+  const char* envs[] = {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG", nullptr};
+  for (int i = 0; envs[i] != nullptr; ++i) {
+    const char* value = g_getenv(envs[i]);
+    if (value != nullptr && std::strncmp(value, "zh", 2) == 0) {
+      return "齐达";
+    }
+  }
+  return "Shutter";
+}
 
 static void set_window_icon(GtkWindow* window) {
   char exe_path[PATH_MAX];
@@ -62,11 +74,11 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "shuttle");
+    gtk_header_bar_set_title(header_bar, app_display_name());
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "shuttle");
+    gtk_window_set_title(window, app_display_name());
   }
 
   gtk_window_set_default_size(window, 1280, 720);
@@ -158,6 +170,7 @@ MyApplication* my_application_new() {
   // corresponding .desktop file. This ensures better integration by allowing
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
+  g_set_application_name(app_display_name());
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",

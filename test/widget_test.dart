@@ -5,11 +5,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shuttle/bridge/models.dart';
 import 'package:shuttle/l10n/app_localizations.dart';
+import 'package:shuttle/l10n/app_localizations_en.dart';
+import 'package:shuttle/l10n/app_localizations_zh.dart';
 import 'package:shuttle/pairing.dart';
 import 'package:shuttle/state/app_state.dart';
 import 'package:shuttle/ui/settings_sheet.dart';
 
 void main() {
+  test('app display name follows locale', () {
+    expect(AppLocalizationsEn().appName, 'Shutter');
+    expect(AppLocalizationsZh().appName, '齐达');
+  });
+
   test('formatBytes renders human readable sizes', () {
     expect(formatBytes(0), '0 B');
     expect(formatBytes(512), '512 B');

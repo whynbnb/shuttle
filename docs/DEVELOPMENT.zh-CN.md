@@ -1,4 +1,4 @@
-# Shuttle 开发指南
+# Shutter 开发指南
 
 [English](DEVELOPMENT.md) | **简体中文**
 

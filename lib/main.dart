@@ -37,7 +37,7 @@ class _ShuttleMaterialApp extends StatelessWidget {
       _ => null,
     };
     return MaterialApp(
-      title: 'Shuttle',
+      onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       debugShowCheckedModeBanner: false,
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,

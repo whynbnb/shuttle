@@ -1,4 +1,4 @@
-# Shuttle Features
+# Shutter Features
 
 **English** | [简体中文](FEATURES.zh-CN.md)
 

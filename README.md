@@ -1,8 +1,8 @@
-# Shuttle · 齐达
+# Shutter · 齐达
 
 **English** | [简体中文](README.zh-CN.md)
 
-Shuttle (齐达) is a LocalSend-style LAN file transfer and chat tool with a
+Shutter (齐达) is a LocalSend-style LAN file transfer and chat tool with a
 **Rust networking core** and a Flutter UI. All discovery, sockets and transfer
 I/O live in `rust/shuttle_core`; Flutter only renders the interface.
 

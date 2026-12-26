@@ -2,7 +2,7 @@
 name = "shuttle_core"
 version = "0.1.0"
 edition = "2021"
-description = "Rust networking core for Shuttle (齐达) — fast discovery + parallel file transfer"
+description = "Rust networking core for Shutter (齐达) — fast discovery + parallel file transfer"
 license = "MIT"
 
 [lib]

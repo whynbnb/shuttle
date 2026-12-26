@@ -50,7 +50,7 @@ async fn start_all(
     state: std::sync::Arc<state::AppState>,
     rx: tokio::sync::mpsc::UnboundedReceiver<state::Event>,
 ) {
-    state::log(&state, "info", "Shuttle core starting");
+    state::log(&state, "info", "Shutter core starting");
     let mut tasks = JoinSet::new();
     tasks.spawn(async move { state::event_pump(rx).await });
     {
@@ -753,7 +753,7 @@ pub extern "C" fn shuttle_string_free(p: *mut c_char) {
 pub extern "C" fn shuttle_version() -> *mut c_char {
     to_c_string(
         serde_json::json!({
-            "name": "Shuttle",
+            "name": "Shutter",
             "version": env!("CARGO_PKG_VERSION"),
             "protocol": protocol::VERSION,
             "min_protocol": protocol::MIN_SUPPORTED_VERSION,

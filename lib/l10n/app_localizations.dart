@@ -98,6 +98,12 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @appName.
+  ///
+  /// In en, this message translates to:
+  /// **'Shutter'**
+  String get appName;
+
   /// No description provided for @settings.
   ///
   /// In en, this message translates to:

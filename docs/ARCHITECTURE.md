@@ -1,4 +1,4 @@
-# Shuttle Architecture
+# Shutter Architecture
 
 **English** | [简体中文](ARCHITECTURE.zh-CN.md)
 
@@ -7,7 +7,7 @@ See also: [Features](FEATURES.md) · [Development](DEVELOPMENT.md) ·
 
 ## Overview
 
-Shuttle uses a Rust networking core (`rust/shuttle_core`) compiled as a native
+Shutter uses a Rust networking core (`rust/shuttle_core`) compiled as a native
 library and loaded by Flutter through FFI. Flutter owns UI state, settings and
 chat/transfer presentation; the Rust side owns discovery, all sockets, file and
 text transfers, crypto, persistent outboxes and resume metadata.

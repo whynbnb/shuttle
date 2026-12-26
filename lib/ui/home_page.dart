@@ -149,10 +149,15 @@ class _HomePageState extends State<HomePage> {
           children: [
             const BrandMark(size: 26),
             const SizedBox(width: 10),
-            Text('Shuttle', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              AppLocalizations.of(context).appName,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(width: 6),
             Text(
-              '齐达',
+              Localizations.localeOf(context).languageCode == 'zh'
+                  ? 'Shutter'
+                  : '齐达',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),

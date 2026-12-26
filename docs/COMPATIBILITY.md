@@ -1,4 +1,4 @@
-# Shuttle Cross-Version Compatibility Specification (Draft, Not Frozen)
+# Shutter Cross-Version Compatibility Specification (Draft, Not Frozen)
 
 **English** | [简体中文](COMPATIBILITY.zh-CN.md)
 
@@ -6,7 +6,7 @@ See also: [Features](FEATURES.md) · [Architecture](ARCHITECTURE.md) · [Develop
 
 > **Current status: DRAFT / NOT FROZEN.**
 >
-> Shuttle is still pre-1.0, and the protocol and compatibility baseline are
+> Shutter is still pre-1.0, and the protocol and compatibility baseline are
 > **not frozen yet**. Until a formal compatibility baseline version is declared
 > (planned around 1.0.0, subject to the actual release), wire fields, frame
 > formats, chunking strategies and handshakes may still change, and
@@ -18,7 +18,7 @@ See also: [Features](FEATURES.md) · [Architecture](ARCHITECTURE.md) · [Develop
 > to a frozen baseline will be smooth. **Until the baseline is formally frozen
 > and enabled, the clauses below are not binding compatibility commitments.**
 
-This document describes compatibility rules for Shuttle's network protocol and
+This document describes compatibility rules for Shutter's network protocol and
 local persistence. A compatibility baseline will be frozen when the baseline is
 formally enabled; every later release must then follow these rules.
 

@@ -43,7 +43,7 @@ class MainActivity : FlutterActivity() {
             model != null -> model
             else -> null
         }
-        return configured ?: combined ?: model ?: "Shuttle Device"
+        return configured ?: combined ?: model ?: "Shutter Device"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -86,7 +86,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         // Android drops multicast/broadcast packets unless a MulticastLock is
-        // held. Shuttle's discovery relies on them, so acquire one for the app's
+        // held. Shutter's discovery relies on them, so acquire one for the app's
         // lifetime.
         try {
             val wifi =

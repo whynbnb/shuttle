@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Wire protocol version. Shuttle is still pre-1.0 and the protocol is NOT
+/// Wire protocol version. Shutter is still pre-1.0 and the protocol is NOT
 /// frozen yet: this value identifies the current draft protocol. It will be
 /// frozen as a compatibility baseline at a formal release (planned 1.0.0).
 /// See `docs/COMPATIBILITY.md` for the draft rules.

@@ -1,4 +1,4 @@
-# Shuttle 功能说明
+# Shutter 功能说明
 
 [English](FEATURES.md) | **简体中文**
 

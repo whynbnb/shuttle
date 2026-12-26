@@ -1,6 +1,8 @@
 {
   "@@locale": "zh",
 
+  "appName": "齐达",
+
   "settings": "设置",
   "thisDevice": "本机",
   "deviceName": "设备名称",

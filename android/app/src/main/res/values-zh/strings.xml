@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">齐达</string>
+    <string name="notification_channel_name">传输</string>
+    <string name="notification_channel_description">齐达文件传输进行中</string>
+    <string name="transferring_files">正在传输文件</string>
+</resources>
