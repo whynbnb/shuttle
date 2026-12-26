@@ -302,6 +302,57 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sendToChatRoom => 'Send to chat room';
 
   @override
+  String get about => 'About';
+
+  @override
+  String get aboutTitle => 'About Shuttle';
+
+  @override
+  String get aboutSubtitle => 'Version, license and source code';
+
+  @override
+  String get aboutDescription =>
+      'A local-first LAN file transfer and chat app with a Rust networking core and a Flutter UI.';
+
+  @override
+  String versionLabel(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get githubRepository => 'GitHub repository';
+
+  @override
+  String get licenseLabel => 'License';
+
+  @override
+  String get licenseValue => 'GNU General Public License v3.0';
+
+  @override
+  String get techStack => 'Technology';
+
+  @override
+  String get techStackValue => 'Rust core · Flutter UI';
+
+  @override
+  String get aboutCredit =>
+      'Vibe-coded with DeepSeek V4.1 Flash 1214 / OpenCode / HITL.';
+
+  @override
+  String get openRepository => 'Open GitHub';
+
+  @override
+  String get copyLink => 'Copy link';
+
+  @override
+  String get linkCopied => 'Link copied';
+
+  @override
+  String linkOpenFailed(String url) {
+    return 'Could not open $url';
+  }
+
+  @override
   String sendingItems(int count, String name) {
     return 'Sending $count item(s) to $name';
   }

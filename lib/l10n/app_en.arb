@@ -122,6 +122,24 @@
   "@sendToNamedDevice": { "placeholders": { "name": { "type": "String" } } },
   "sendToChatRoom": "Send to chat room",
 
+  "about": "About",
+  "aboutTitle": "About Shuttle",
+  "aboutSubtitle": "Version, license and source code",
+  "aboutDescription": "A local-first LAN file transfer and chat app with a Rust networking core and a Flutter UI.",
+  "versionLabel": "Version {version}",
+  "@versionLabel": { "placeholders": { "version": { "type": "String" } } },
+  "githubRepository": "GitHub repository",
+  "licenseLabel": "License",
+  "licenseValue": "GNU General Public License v3.0",
+  "techStack": "Technology",
+  "techStackValue": "Rust core · Flutter UI",
+  "aboutCredit": "Vibe-coded with DeepSeek V4.1 Flash 1214 / OpenCode / HITL.",
+  "openRepository": "Open GitHub",
+  "copyLink": "Copy link",
+  "linkCopied": "Link copied",
+  "linkOpenFailed": "Could not open {url}",
+  "@linkOpenFailed": { "placeholders": { "url": { "type": "String" } } },
+
   "sendingItems": "Sending {count} item(s) to {name}",
   "@sendingItems": {
     "placeholders": {

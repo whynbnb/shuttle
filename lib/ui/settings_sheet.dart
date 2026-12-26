@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import 'about_dialog.dart';
 
 Future<void> showSettingsSheet(BuildContext context, AppState state) {
   final wide = MediaQuery.sizeOf(context).width >= 720;
@@ -388,6 +389,32 @@ class _SettingsFormState extends State<_SettingsForm> {
                         ),
                     ],
                   ),
+                const SizedBox(height: 22),
+                _SectionLabel(
+                  icon: Icons.info_outline_rounded,
+                  label: l10n.about,
+                ),
+                const SizedBox(height: 8),
+                Material(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Image.asset(
+                        'assets/app_icon_source.png',
+                        width: 34,
+                        height: 34,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    title: Text(l10n.aboutTitle),
+                    subtitle: Text(l10n.aboutSubtitle),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => showShuttleAboutDialog(context),
+                  ),
+                ),
               ],
             ),
           ),

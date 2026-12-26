@@ -121,6 +121,10 @@ See also: [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) ·
   and are only sent after choosing an online device or the chat room. On
   Android dropped `content://` URIs are copied into the app cache while the
   drag permission is valid and cleaned up when removed or cleared.
+- **About dialog:** accessible from Settings and the sidebar, showing the app
+  icon, name, version/build, description, GitHub repository link
+  (`https://github.com/whynbnb/shuttle`), GPLv3 license link, tech stack and
+  credits, with copy-link support.
 - UI language follows System / 中文 / English.
 - Sensible device naming on Android via a native method channel, with a
   loopback-name repair fallback in Dart and hostnames on desktop.

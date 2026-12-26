@@ -290,6 +290,56 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sendToChatRoom => '发送到聊天室';
 
   @override
+  String get about => '关于';
+
+  @override
+  String get aboutTitle => '关于 Shuttle';
+
+  @override
+  String get aboutSubtitle => '版本、许可证与源代码';
+
+  @override
+  String get aboutDescription => '本地优先的局域网文件传输与聊天工具，采用 Rust 网络核心与 Flutter 界面。';
+
+  @override
+  String versionLabel(String version) {
+    return '版本 $version';
+  }
+
+  @override
+  String get githubRepository => 'GitHub 仓库';
+
+  @override
+  String get licenseLabel => '许可证';
+
+  @override
+  String get licenseValue => 'GNU 通用公共许可证 v3.0';
+
+  @override
+  String get techStack => '技术栈';
+
+  @override
+  String get techStackValue => 'Rust 核心 · Flutter 界面';
+
+  @override
+  String get aboutCredit =>
+      'Vibe Coding 而成（DeepSeek V4.1 Flash 1214 / OpenCode / HITL）';
+
+  @override
+  String get openRepository => '打开 GitHub';
+
+  @override
+  String get copyLink => '复制链接';
+
+  @override
+  String get linkCopied => '链接已复制';
+
+  @override
+  String linkOpenFailed(String url) {
+    return '无法打开 $url';
+  }
+
+  @override
   String sendingItems(int count, String name) {
     return '正在向 $name 发送 $count 项';
   }

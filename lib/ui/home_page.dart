@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../bridge/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import 'about_dialog.dart';
 import 'brand.dart';
 import 'chat_room_page.dart';
 import 'common.dart';
@@ -224,6 +225,7 @@ class _HomePageState extends State<HomePage> {
                           onSelect: _select,
                           onPair: () => showPairingDialog(context, state),
                           onSettings: () => showSettingsSheet(context, state),
+                          onAbout: () => showShuttleAboutDialog(context),
                         ),
                         const VerticalDivider(width: 1),
                         Expanded(child: _buildPages(state)),
@@ -457,6 +459,7 @@ class _Sidebar extends StatelessWidget {
   final ValueChanged<AppDestination> onSelect;
   final VoidCallback onPair;
   final VoidCallback onSettings;
+  final VoidCallback onAbout;
 
   const _Sidebar({
     required this.state,
@@ -465,6 +468,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSelect,
     required this.onPair,
     required this.onSettings,
+    required this.onAbout,
   });
 
   @override
@@ -477,7 +481,7 @@ class _Sidebar extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showStatusCard = constraints.maxHeight >= 560;
+        final showStatusCard = constraints.maxHeight >= 640;
         return Container(
           width: extended ? 236 : 84,
           color: scheme.surface,
@@ -626,6 +630,11 @@ class _Sidebar extends StatelessWidget {
                         icon: const Icon(Icons.settings_outlined, size: 18),
                         label: Text(l10n.settings),
                       ),
+                      TextButton.icon(
+                        onPressed: onAbout,
+                        icon: const Icon(Icons.info_outline_rounded, size: 18),
+                        label: Text(l10n.about),
+                      ),
                     ],
                   ),
                 )
@@ -643,6 +652,11 @@ class _Sidebar extends StatelessWidget {
                         tooltip: l10n.settingsTooltip,
                         onPressed: onSettings,
                         icon: const Icon(Icons.settings_outlined),
+                      ),
+                      IconButton(
+                        tooltip: l10n.about,
+                        onPressed: onAbout,
+                        icon: const Icon(Icons.info_outline_rounded),
                       ),
                     ],
                   ),

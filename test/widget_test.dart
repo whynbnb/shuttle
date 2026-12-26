@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shuttle/bridge/models.dart';
 import 'package:shuttle/l10n/app_localizations.dart';
@@ -9,6 +10,7 @@ import 'package:shuttle/l10n/app_localizations_en.dart';
 import 'package:shuttle/l10n/app_localizations_zh.dart';
 import 'package:shuttle/pairing.dart';
 import 'package:shuttle/state/app_state.dart';
+import 'package:shuttle/ui/about_dialog.dart';
 import 'package:shuttle/ui/settings_sheet.dart';
 
 void main() {
@@ -330,10 +332,63 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(find.text('About Shuttle'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.close), findsNothing);
+  });
+
+  testWidgets('about dialog shows version, repository, license and credit', (
+    tester,
+  ) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Shuttle',
+      packageName: 'dev.shuttle.shuttle',
+      version: '1.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showShuttleAboutDialog(context),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('About Shuttle'), findsOneWidget);
+    expect(find.text('Shuttle'), findsWidgets);
+    expect(find.text('Version 1.0.0 (1)'), findsOneWidget);
+    expect(find.text('GitHub repository'), findsOneWidget);
+    expect(find.text('https://github.com/whynbnb/shuttle'), findsOneWidget);
+    expect(find.text('GNU General Public License v3.0'), findsOneWidget);
+    expect(find.text('Rust core · Flutter UI'), findsOneWidget);
+    expect(
+      find.text(
+        'Vibe-coded with DeepSeek V4.1 Flash 1214 / OpenCode / HITL.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Open GitHub'), findsOneWidget);
+    expect(find.text('Copy link'), findsOneWidget);
   });
 
   testWidgets('settings sheet can be dismissed by tapping the scrim', (

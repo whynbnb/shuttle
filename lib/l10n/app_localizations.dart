@@ -602,6 +602,96 @@ abstract class AppLocalizations {
   /// **'Send to chat room'**
   String get sendToChatRoom;
 
+  /// No description provided for @about.
+  ///
+  /// In en, this message translates to:
+  /// **'About'**
+  String get about;
+
+  /// No description provided for @aboutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'About Shuttle'**
+  String get aboutTitle;
+
+  /// No description provided for @aboutSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Version, license and source code'**
+  String get aboutSubtitle;
+
+  /// No description provided for @aboutDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'A local-first LAN file transfer and chat app with a Rust networking core and a Flutter UI.'**
+  String get aboutDescription;
+
+  /// No description provided for @versionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version}'**
+  String versionLabel(String version);
+
+  /// No description provided for @githubRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'GitHub repository'**
+  String get githubRepository;
+
+  /// No description provided for @licenseLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'License'**
+  String get licenseLabel;
+
+  /// No description provided for @licenseValue.
+  ///
+  /// In en, this message translates to:
+  /// **'GNU General Public License v3.0'**
+  String get licenseValue;
+
+  /// No description provided for @techStack.
+  ///
+  /// In en, this message translates to:
+  /// **'Technology'**
+  String get techStack;
+
+  /// No description provided for @techStackValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Rust core · Flutter UI'**
+  String get techStackValue;
+
+  /// No description provided for @aboutCredit.
+  ///
+  /// In en, this message translates to:
+  /// **'Vibe-coded with DeepSeek V4.1 Flash 1214 / OpenCode / HITL.'**
+  String get aboutCredit;
+
+  /// No description provided for @openRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'Open GitHub'**
+  String get openRepository;
+
+  /// No description provided for @copyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get copyLink;
+
+  /// No description provided for @linkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied'**
+  String get linkCopied;
+
+  /// No description provided for @linkOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open {url}'**
+  String linkOpenFailed(String url);
+
   /// No description provided for @sendingItems.
   ///
   /// In en, this message translates to:

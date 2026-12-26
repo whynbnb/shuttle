@@ -257,6 +257,7 @@ void main() {
 
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Studio Laptop'), findsOneWidget);
+    expect(find.byTooltip('About'), findsOneWidget);
     await tester.tap(find.byTooltip('Transfers'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('To Pixel 9 Pro'), findsOneWidget);
