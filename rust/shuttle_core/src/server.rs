@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -16,10 +16,22 @@ use crate::state::{
     self, emit_peers, emit_transfer, now_ms, AppState, Event, PeerInfo, RecvFile, RecvSession,
     TextInfo, TransferFile, TransferInfo, TransferProgress, CHUNK_SIZE,
 };
-use crate::wire::{read_frame, write_json};
+use crate::wire::{
+    read_frame_header, read_frame_limited, read_frame_payload, write_json,
+};
+#[cfg(test)]
+use crate::wire::read_frame;
 
 type BufReadHalf = tokio::io::BufReader<crate::crypto::BoxRead>;
 type BufWriteHalf = tokio::io::BufWriter<crate::crypto::BoxWrite>;
+
+const MAX_SERVER_CONNECTIONS: usize = 128;
+const MAX_ACTIVE_TRANSFERS: usize = 64;
+const MAX_PENDING_PROMPTS: usize = 32;
+const MAX_INCOMING_RESERVATIONS: usize = 96;
+const MAX_DATA_CONNECTIONS_PER_TRANSFER: usize = 64;
+const MAX_DATA_CHANNEL_INDEX: u32 = 63;
+const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn bind_tcp(port: u16) -> std::io::Result<TcpListener> {
     // Dual-stack listener where possible, IPv4 fallback.
@@ -49,21 +61,24 @@ pub async fn run_server(state: Arc<AppState>) -> anyhow::Result<()> {
     let listener = bind_tcp(port)?;
     state::log(&state, "info", format!("transfer server listening on :{}", port));
     // Connections live in a JoinSet so shutting down the server task also
-    // aborts every in-flight connection handler.
+    // aborts every in-flight connection handler. A semaphore bounds slowloris
+    // style connection floods without affecting normal transfers.
     let mut conns: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
+    let permits = Arc::new(tokio::sync::Semaphore::new(MAX_SERVER_CONNECTIONS));
     loop {
         while conns.try_join_next().is_some() {}
         tokio::select! {
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, addr)) => {
+                        let Ok(permit) = permits.clone().try_acquire_owned() else {
+                            drop(stream);
+                            continue;
+                        };
                         let state = state.clone();
                         conns.spawn(async move {
-                            let _ = stream.set_nodelay(true);
-                            let keepalive = socket2::TcpKeepalive::new()
-                                .with_time(Duration::from_secs(30))
-                                .with_interval(Duration::from_secs(10));
-                            let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive);
+                            let _permit = permit;
+                            net::configure_tcp(&stream);
                             if let Err(e) = handle_conn(state.clone(), stream, addr).await {
                                 state::log(&state, "error", format!("connection {addr} failed: {e:#}"));
                             }
@@ -78,9 +93,12 @@ pub async fn run_server(state: Arc<AppState>) -> anyhow::Result<()> {
 }
 
 async fn handle_conn(state: Arc<AppState>, mut stream: TcpStream, addr: SocketAddr) -> anyhow::Result<()> {
-    let (kind, payload) = tokio::time::timeout(Duration::from_secs(15), read_frame(&mut stream))
-        .await
-        .map_err(|_| anyhow::anyhow!("handshake timeout"))??;
+    let (kind, payload) = tokio::time::timeout(
+        Duration::from_secs(15),
+        read_frame_limited(&mut stream, MAX_HANDSHAKE_FRAME),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("handshake timeout"))??;
     match kind {
         K_HELLO => handle_control(state, stream, payload, addr).await,
         K_DATA_HELLO => handle_data(state, stream, payload, addr).await,
@@ -108,6 +126,48 @@ async fn our_endpoint(state: &Arc<AppState>, pub_key: &str) -> Endpoint {
 // Control channel (one per transfer)
 // ---------------------------------------------------------------------------
 
+async fn read_request_frame(r: &mut BufReadHalf) -> std::io::Result<(u8, Vec<u8>)> {
+    let (kind, len) = read_frame_header(r).await?;
+    let max = match kind {
+        K_MANIFEST => MAX_MANIFEST_FRAME,
+        K_TEXT => MAX_TEXT_FRAME,
+        K_ROOM_DELETE => MAX_DELETE_FRAME,
+        _ => MAX_HANDSHAKE_FRAME,
+    };
+    if len as usize > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "frame too large",
+        ));
+    }
+    let payload = read_frame_payload(r, len).await?;
+    Ok((kind, payload))
+}
+
+struct IncomingReservation {
+    state: Arc<AppState>,
+    id: String,
+}
+
+impl Drop for IncomingReservation {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.state.incoming_ids.lock() {
+            set.remove(&self.id);
+        }
+    }
+}
+
+fn reserve_incoming(state: &Arc<AppState>, transfer_id: &str) -> Option<IncomingReservation> {
+    let mut set = state.incoming_ids.lock().ok()?;
+    if set.len() >= MAX_INCOMING_RESERVATIONS || !set.insert(transfer_id.to_string()) {
+        return None;
+    }
+    Some(IncomingReservation {
+        state: state.clone(),
+        id: transfer_id.to_string(),
+    })
+}
+
 async fn handle_control(
     state: Arc<AppState>,
     mut stream: TcpStream,
@@ -129,7 +189,7 @@ async fn handle_control(
             return Ok(());
         }
     };
-    if hello.device_id.trim().is_empty() || hello.device_id == state.device_id {
+    if !valid_device_id(&hello.device_id) {
         let _ = write_json(
             &mut stream,
             K_ERROR,
@@ -143,13 +203,19 @@ async fn handle_control(
     }
     // Tolerate legacy/future peers: normalize optional fields instead of
     // rejecting, and ignore unknown capabilities.
-    hello.capabilities = sanitize_capabilities(&hello.capabilities);
     hello.addresses = net::sanitize_advertised_addresses(&hello.addresses);
-    if hello.device_name.trim().is_empty() {
-        hello.device_name = "Unknown".into();
-    }
-    if hello.room.trim().is_empty() {
-        hello.room = default_room();
+    sanitize_endpoint(&mut hello);
+    if hello.device_id == state.device_id {
+        let _ = write_json(
+            &mut stream,
+            K_ERROR,
+            &ErrorMsg {
+                code: "bad_hello".into(),
+                message: "invalid device id".into(),
+            },
+        )
+        .await;
+        return Ok(());
     }
     if hello.version == 0 {
         hello.version = VERSION;
@@ -165,8 +231,23 @@ async fn handle_control(
     }
 
     // Negotiate optional E2EE after the plaintext HELLO/HELLO_ACK exchange.
-    let client_pub = if supports_capability(&hello.capabilities, CAP_E2EE) {
-        crate::crypto::parse_pub_key_hex(&hello.pub_key)
+    let wants_e2ee = supports_capability(&hello.capabilities, CAP_E2EE);
+    let client_pub = if wants_e2ee {
+        match crate::crypto::parse_pub_key_hex(&hello.pub_key) {
+            Some(k) => Some(k),
+            None => {
+                let _ = write_json(
+                    &mut stream,
+                    K_ERROR,
+                    &ErrorMsg {
+                        code: "bad_e2ee_key".into(),
+                        message: "invalid e2ee public key".into(),
+                    },
+                )
+                .await;
+                return Ok(());
+            }
+        }
     } else {
         None
     };
@@ -187,7 +268,7 @@ async fn handle_control(
     let mut r = tokio::io::BufReader::new(br);
     let mut w = tokio::io::BufWriter::new(bw);
 
-    let (kind, payload) = tokio::time::timeout(Duration::from_secs(20), read_frame(&mut r))
+    let (kind, payload) = tokio::time::timeout(Duration::from_secs(20), read_request_frame(&mut r))
         .await
         .map_err(|_| anyhow::anyhow!("timed out waiting for request"))??;
 
@@ -208,6 +289,19 @@ async fn handle_control(
                 return Ok(());
             }
         };
+        let text_id = clean_text(&msg.id, MAX_MESSAGE_ID_LEN);
+        if msg.id.trim().is_empty() || msg.id.len() > MAX_MESSAGE_ID_LEN || text_id.is_empty() {
+            let _ = write_json(
+                &mut w,
+                K_DONE,
+                &Done {
+                    ok: false,
+                    err: "invalid text id".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
         if msg.text.is_empty() {
             let _ = write_json(
                 &mut w,
@@ -248,7 +342,7 @@ async fn handle_control(
             &state,
             Event::Text {
                 text: TextInfo {
-                    id: msg.id,
+                    id: text_id,
                     direction: "receive".into(),
                     peer_id: hello.device_id.clone(),
                     peer_name: hello.device_name.clone(),
@@ -288,9 +382,14 @@ async fn handle_control(
                 return Ok(());
             }
         };
-        if del.id.trim().is_empty()
-            || del.id.len() > 128
-            || del.room.len() > 128
+        let del_room = clean_text(&del.room, MAX_ROOM_LEN);
+        let del_id = clean_text(&del.id, MAX_MESSAGE_ID_LEN);
+        if del_id.is_empty()
+            || del.room.trim().is_empty()
+            || del.id.trim().is_empty()
+            || del.id.len() > MAX_MESSAGE_ID_LEN
+            || del.room.len() > MAX_ROOM_LEN
+            || del_room.is_empty()
         {
             let _ = write_json(
                 &mut w,
@@ -306,8 +405,8 @@ async fn handle_control(
         state::emit(
             &state,
             Event::RoomDelete {
-                room: del.room,
-                id: del.id,
+                room: del_room,
+                id: del_id,
             },
         );
         let _ = write_json(
@@ -361,13 +460,10 @@ async fn handle_control(
         .await;
         return Ok(());
     }
-    if state
-        .active_recv
-        .read()
-        .await
-        .contains_key(&manifest.transfer_id)
-        || state.pending.lock().await.contains_key(&manifest.transfer_id)
-    {
+    // Reserve the transfer id atomically before touching the filesystem,
+    // pending prompts or active transfer maps so two concurrent manifests for
+    // the same id cannot race session creation.
+    let Some(_reservation) = reserve_incoming(&state, &manifest.transfer_id) else {
         let _ = write_json(
             &mut w,
             K_ERROR,
@@ -378,11 +474,27 @@ async fn handle_control(
         )
         .await;
         return Ok(());
+    };
+    if state.active_recv.read().await.len() >= MAX_ACTIVE_TRANSFERS {
+        let _ = write_json(
+            &mut w,
+            K_ERROR,
+            &ErrorMsg {
+                code: "busy".into(),
+                message: "too many active transfers".into(),
+            },
+        )
+        .await;
+        return Ok(());
     }
 
     let cfg = state.config.read().await.clone();
     if cfg.max_receive_bytes > 0 {
-        let total: u64 = manifest.files.iter().map(|f| f.size).sum();
+        let total = manifest
+            .files
+            .iter()
+            .try_fold(0u64, |acc, f| acc.checked_add(f.size))
+            .unwrap_or(u64::MAX);
         if total > cfg.max_receive_bytes {
             let _ = write_json(
                 &mut w,
@@ -409,6 +521,18 @@ async fn handle_control(
         .iter()
         .any(|id| id == &hello.device_id);
     if !cfg.auto_accept && !trusted {
+        if state.pending.lock().await.len() >= MAX_PENDING_PROMPTS {
+            let _ = write_json(
+                &mut w,
+                K_ERROR,
+                &ErrorMsg {
+                    code: "busy".into(),
+                    message: "too many pending requests".into(),
+                },
+            )
+            .await;
+            return Ok(());
+        }
         let approved = ask_user(&state, &manifest, &hello, &peer_ip, &dest_root, &mut r).await;
         if !approved {
             let _ = write_json(
@@ -459,6 +583,8 @@ async fn handle_control(
         conns: AtomicUsize::new(0),
         cancel: recv_cancel.clone(),
         session_key: master,
+        peer_ip: net::canonical_socket_addr(addr).ip(),
+        data_indices: std::sync::Mutex::new(HashSet::new()),
     });
     {
         if state.active_recv.read().await.contains_key(&transfer_id) {
@@ -560,8 +686,9 @@ async fn handle_control(
 
     // Wait for completion / cancellation. Polls the local cancel flag while
     // waiting so cancelling an incoming transfer works promptly.
+    let mut ignored_control_frames = 0usize;
     loop {
-        match read_frame_or_cancel(&mut r, &recv_cancel).await {
+        match read_control_frame_or_cancel(&mut r, &recv_cancel, &progress).await {
             None => {
                 // Tell the sender before we let the data loops tear their
                 // connections down, so it sees "cancelled" rather than a
@@ -649,7 +776,20 @@ async fn handle_control(
                 finish(&state, &transfer_id, false, Some("cancelled".into())).await;
                 return Ok(());
             }
-            Some(Ok(_)) => continue,
+            Some(Ok(_)) => {
+                ignored_control_frames += 1;
+                if ignored_control_frames > 64 {
+                    finish(
+                        &state,
+                        &transfer_id,
+                        false,
+                        Some("too many control frames".into()),
+                    )
+                    .await;
+                    return Ok(());
+                }
+                continue;
+            }
         }
     }
 }
@@ -660,11 +800,12 @@ async fn handle_control(
 async fn read_frame_or_cancel(
     r: &mut BufReadHalf,
     cancel: &Arc<AtomicBool>,
+    max_len: usize,
 ) -> Option<std::io::Result<(u8, Vec<u8>)>> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let fut = read_frame(r);
+    let fut = read_frame_limited(r, max_len);
     tokio::pin!(fut);
     let mut ticker = tokio::time::interval(Duration::from_millis(150));
     ticker.tick().await;
@@ -674,6 +815,45 @@ async fn read_frame_or_cancel(
             _ = ticker.tick() => {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
+                }
+            }
+        }
+    }
+}
+
+/// Wait for the next control frame (K_COMPLETE / K_CANCEL) after K_NEED.
+/// Progress updates from data connections refresh the idle deadline so long
+/// transfers stay alive while a silently stalled sender is timed out.
+async fn read_control_frame_or_cancel(
+    r: &mut BufReadHalf,
+    cancel: &Arc<AtomicBool>,
+    progress: &Arc<TransferProgress>,
+) -> Option<std::io::Result<(u8, Vec<u8>)>> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let fut = read_frame_limited(r, MAX_CONTROL_REPLY_FRAME);
+    tokio::pin!(fut);
+    let mut ticker = tokio::time::interval(Duration::from_millis(200));
+    ticker.tick().await;
+    let mut last_done = progress.done.load(Ordering::Relaxed);
+    let mut last_progress = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            res = &mut fut => return Some(res),
+            _ = ticker.tick() => {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let done = progress.done.load(Ordering::Relaxed);
+                if done != last_done {
+                    last_done = done;
+                    last_progress = tokio::time::Instant::now();
+                } else if last_progress.elapsed() >= TRANSFER_IDLE_TIMEOUT {
+                    return Some(Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "transfer idle timeout",
+                    )));
                 }
             }
         }
@@ -750,7 +930,7 @@ async fn ask_user(
     tokio::pin!(rx_pinned);
     let approved = tokio::select! {
         res = &mut rx_pinned => matches!(res, Ok(true)),
-        _ = read_frame(r) => false,
+        _ = read_frame_limited(r, MAX_CONTROL_REPLY_FRAME) => false,
         _ = tokio::time::sleep(Duration::from_secs(120)) => false,
     };
     state.pending.lock().await.remove(&transfer_id);
@@ -771,7 +951,7 @@ async fn handle_data(
     state: Arc<AppState>,
     stream: TcpStream,
     payload: Vec<u8>,
-    _addr: SocketAddr,
+    addr: SocketAddr,
 ) -> anyhow::Result<()> {
     let dh: DataHello = serde_json::from_slice(&payload)?;
     let Some(active) = state.active_recv.read().await.get(&dh.transfer_id).cloned() else {
@@ -787,6 +967,21 @@ async fn handle_data(
         .await;
         return Ok(());
     };
+    // Data connections must come from the same peer IP that opened the control
+    // connection, and each index may be used only once per transfer because
+    // the index selects the per-connection encryption key/nonce stream.
+    let remote_ip: IpAddr = net::canonical_socket_addr(addr).ip();
+    if remote_ip != active.peer_ip {
+        state::log(
+            &state,
+            "error",
+            format!("rejecting data connection from {remote_ip}: peer mismatch"),
+        );
+        return Ok(());
+    }
+    if dh.index > MAX_DATA_CHANNEL_INDEX {
+        return Ok(());
+    }
     let (br, bw) = crate::crypto::boxed_halves(
         stream,
         active.session_key.as_ref(),
@@ -795,7 +990,37 @@ async fn handle_data(
     );
     let mut r = tokio::io::BufReader::new(br);
     let mut w = tokio::io::BufWriter::new(bw);
-    active.conns.fetch_add(1, Ordering::Relaxed);
+    let index_ok = active
+        .data_indices
+        .lock()
+        .map(|mut used| used.insert(dh.index))
+        .unwrap_or(false);
+    if !index_ok {
+        let _ = write_json(
+            &mut w,
+            K_CHUNK_ACK,
+            &ChunkAck {
+                ok: false,
+                err: "duplicate data channel".into(),
+            },
+        )
+        .await;
+        return Ok(());
+    }
+    let prev = active.conns.fetch_add(1, Ordering::Relaxed);
+    if prev >= MAX_DATA_CONNECTIONS_PER_TRANSFER {
+        active.conns.fetch_sub(1, Ordering::Relaxed);
+        let _ = write_json(
+            &mut w,
+            K_CHUNK_ACK,
+            &ChunkAck {
+                ok: false,
+                err: "too many data connections".into(),
+            },
+        )
+        .await;
+        return Ok(());
+    }
     let result = data_loop(&state, &active, &mut r, &mut w).await;
     active.conns.fetch_sub(1, Ordering::Relaxed);
     result
@@ -821,10 +1046,19 @@ async fn data_loop(
     let mut last_persist: Option<tokio::time::Instant> = None;
 
     loop {
-        let (kind, payload) = match read_frame_or_cancel(r, &cancel).await {
-            None => break,
-            Some(Ok(x)) => x,
-            Some(Err(e)) => {
+        let read = tokio::time::timeout(
+            Duration::from_secs(120),
+            read_frame_or_cancel(r, &cancel, MAX_CHUNK_HEAD_FRAME),
+        )
+        .await;
+        let (kind, payload) = match read {
+            Err(_) => {
+                state::log(state, "error", "timed out waiting for chunk header");
+                break;
+            }
+            Ok(None) => break,
+            Ok(Some(Ok(x))) => x,
+            Ok(Some(Err(e))) => {
                 // EOF is the normal way a sender closes a finished data stream.
                 if e.kind() != std::io::ErrorKind::UnexpectedEof
                     && e.kind() != std::io::ErrorKind::ConnectionReset
@@ -1037,6 +1271,9 @@ async fn data_loop(
 /// Persist the per-chunk bitmap so an interrupted transfer can resume from the
 /// chunks already written instead of starting over.
 async fn persist_session(state: &Arc<AppState>, active: &Arc<state::ActiveRecv>) {
+    // Keep snapshot + write atomic with respect to other data workers. Taking
+    // the snapshot inside the lock also guarantees the newest bitmap wins.
+    let _guard = state.resume_lock.lock().await;
     let (key, db) = {
         let s = active.session.lock().await;
         let key = resume_key(&s.manifest);
@@ -1058,15 +1295,19 @@ fn validate_manifest(m: &Manifest) -> Result<(), String> {
     if m.transfer_id.trim().is_empty() || m.transfer_id.len() > 128 {
         return Err("invalid transfer id".into());
     }
-    if m.room.len() > 128 || m.room_msg_id.len() > 128 {
+    if m.room.len() > MAX_ROOM_LEN
+        || m.room_msg_id.len() > MAX_MESSAGE_ID_LEN
+        || m.root_name.len() > MAX_MANIFEST_ROOT_LEN
+    {
         return Err("room metadata too long".into());
     }
     if m.files.is_empty() {
         return Err("manifest has no files".into());
     }
-    if m.files.len() > 100_000 {
+    if m.files.len() > MAX_MANIFEST_FILES {
         return Err("too many files".into());
     }
+    let mut total_bytes: u64 = 0;
     let mut paths: HashSet<PathBuf> = HashSet::new();
     for (i, f) in m.files.iter().enumerate() {
         if f.id != i as u32 {
@@ -1075,14 +1316,25 @@ fn validate_manifest(m: &Manifest) -> Result<(), String> {
         if f.rel.trim().is_empty() {
             return Err(format!("file {} has an empty path", i));
         }
+        if f.name.trim().is_empty() {
+            return Err(format!("file {} has an empty name", i));
+        }
         if f.name.len() > 4096 || f.rel.len() > 4096 {
             return Err("file name too long".into());
         }
+        if f.quick.len() > MAX_QUICK_LEN {
+            return Err("file fingerprint too long".into());
+        }
+        total_bytes = total_bytes
+            .checked_add(f.size)
+            .filter(|v| *v <= MAX_MANIFEST_TOTAL_BYTES)
+            .ok_or_else(|| "manifest size limit exceeded".to_string())?;
         let norm = net::safe_join(Path::new(""), &f.rel);
         if !paths.insert(norm) {
             return Err("duplicate destination path".into());
         }
     }
+    let _ = total_bytes;
     // Reject a manifest where one entry is a file and another needs it as a
     // directory (e.g. "a" and "a/b").
     for p in &paths {
@@ -1389,6 +1641,8 @@ mod tests {
             cancel: RwLock::new(HashMap::new()),
             recv_cancel: RwLock::new(HashMap::new()),
             pending: tokio::sync::Mutex::new(HashMap::new()),
+            resume_lock: tokio::sync::Mutex::new(()),
+            incoming_ids: std::sync::Mutex::new(HashSet::new()),
             scan_notify: tokio::sync::Notify::new(),
             peer_notify: tokio::sync::Notify::new(),
             event_tx: tx,
@@ -1446,6 +1700,43 @@ mod tests {
             quick: "q2".into(),
         });
         assert!(validate_manifest(&dup).is_err());
+
+        let mut huge = good.clone();
+        huge.files[0].size = MAX_MANIFEST_TOTAL_BYTES + 1;
+        assert!(validate_manifest(&huge).is_err());
+        let mut overflow = good.clone();
+        overflow.files.push(FileMeta {
+            id: 1,
+            name: "b".into(),
+            rel: "b.txt".into(),
+            size: u64::MAX,
+            mtime: 0,
+            quick: "q".into(),
+        });
+        assert!(validate_manifest(&overflow).is_err());
+        let mut long_quick = good.clone();
+        long_quick.files[0].quick = "q".repeat(MAX_QUICK_LEN + 1);
+        assert!(validate_manifest(&long_quick).is_err());
+        let mut long_root = good.clone();
+        long_root.root_name = "r".repeat(MAX_MANIFEST_ROOT_LEN + 1);
+        assert!(validate_manifest(&long_root).is_err());
+        let mut empty_name = good.clone();
+        empty_name.files[0].name = "   ".into();
+        assert!(validate_manifest(&empty_name).is_err());
+    }
+
+    #[test]
+    fn incoming_transfer_ids_are_reserved_atomically() {
+        let root = std::env::temp_dir().join(format!("shuttle_srv_res_{}", state::new_id()));
+        let data_dir = root.join("data");
+        let dl = root.join("dl");
+        let state = test_state(&data_dir, &dl);
+        let first = reserve_incoming(&state, "same-id").expect("first reservation succeeds");
+        assert!(reserve_incoming(&state, "same-id").is_none());
+        assert!(reserve_incoming(&state, "other-id").is_some());
+        drop(first);
+        assert!(reserve_incoming(&state, "same-id").is_some());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

@@ -188,6 +188,7 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
         );
     }
     cfg.device_name = crate::net::normalize_device_name(&cfg.device_name);
+    cfg.device_name = protocol::clean_text(&cfg.device_name, protocol::MAX_DEVICE_NAME_LEN);
     if cfg.device_name.is_empty() {
         cfg.device_name = crate::net::hostname();
     }
@@ -203,7 +204,7 @@ pub extern "C" fn shuttle_start(config_json: *const c_char) -> *mut c_char {
     if cfg.platform.is_empty() {
         cfg.platform = std::env::consts::OS.to_string();
     }
-    cfg.room = cfg.room.trim().to_string();
+    cfg.room = protocol::clean_text(&cfg.room, protocol::MAX_ROOM_LEN);
     if cfg.room.is_empty() {
         cfg.room = protocol::default_room();
     }
@@ -615,6 +616,11 @@ pub extern "C" fn shuttle_add_peer(payload_json: *const c_char) -> *mut c_char {
         .port
         .filter(|p| *p != 0)
         .unwrap_or(state::DISCOVERY_PORT);
+    if req.address.len() > 512 {
+        return to_c_string(
+            serde_json::json!({ "ok": false, "error": "invalid address or port" }).to_string(),
+        );
+    }
     let Some((host, port)) = net::parse_host_port(&req.address, default_port) else {
         return to_c_string(
             serde_json::json!({ "ok": false, "error": "invalid address or port" }).to_string(),
@@ -680,7 +686,7 @@ pub extern "C" fn shuttle_scan_now() -> i32 {
 #[no_mangle]
 pub extern "C" fn shuttle_set_device_name(name: *const c_char) -> i32 {
     let name = unsafe { cstr_to_string(name) };
-    let name = name.trim().to_string();
+    let name = protocol::clean_text(&name, protocol::MAX_DEVICE_NAME_LEN);
     let Some(state) = state::state() else { return -1 };
     if name.is_empty() {
         return -1;
@@ -701,9 +707,9 @@ pub extern "C" fn shuttle_set_config(config_json: *const c_char) -> i32 {
         return -1;
     };
     let Some(state) = state::state() else { return -1 };
-    let name = new_cfg.device_name.trim().to_string();
+    let name = protocol::clean_text(&new_cfg.device_name, protocol::MAX_DEVICE_NAME_LEN);
     let dir = new_cfg.download_dir.trim().to_string();
-    let room = new_cfg.room.trim().to_string();
+    let room = protocol::clean_text(&new_cfg.room, protocol::MAX_ROOM_LEN);
     if name.is_empty() || dir.is_empty() || room.is_empty() {
         return -1;
     }

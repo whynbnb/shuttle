@@ -399,6 +399,15 @@ pub fn v6_socket_addr(ip: Ipv6Addr, port: u16, index: u32) -> SocketAddr {
     SocketAddr::V6(SocketAddrV6::new(ip, port, 0, index))
 }
 
+/// Apply common TCP hardening options to both outgoing and accepted streams.
+pub fn configure_tcp(stream: &tokio::net::TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(std::time::Duration::from_secs(30))
+        .with_interval(std::time::Duration::from_secs(10));
+    let _ = SockRef::from(stream).set_tcp_keepalive(&keepalive);
+}
+
 // ---- hashing ----
 
 pub use crate::hash::hash_bytes;

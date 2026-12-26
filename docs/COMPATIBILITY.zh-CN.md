@@ -89,6 +89,10 @@ byte 5..    : payload（JSON 或原始二进制）
 ```
 
 - 最大帧长度 `MAX_FRAME = 64 MiB`。
+- 接收端会按阶段施加更严格的上限，避免根据不可信帧头分配大块内存：握手 /
+  `K_DATA_HELLO` 64 KiB、分块头 16 KiB、文本帧 8 MiB、聊天室删除 64 KiB、
+  清单 / `K_NEED` 16 MiB。清单同时限制最多 100,000 个文件与 16 TiB 总量；端点
+  元数据、能力、地址及连接/传输数量也有上限。
 - 数据分块大小固定 `CHUNK_SIZE = 4 MiB`；每个分块写入顺序固定。
 - 已分配帧 kind 常量（不得改号）：
   `K_HELLO=1`, `K_HELLO_ACK=2`, `K_MANIFEST=3`, `K_NEED=4`, `K_COMPLETE=5`,

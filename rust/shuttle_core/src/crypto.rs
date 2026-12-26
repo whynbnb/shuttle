@@ -8,8 +8,7 @@ use tokio::io::{
     AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
 };
 use tokio::net::TcpStream;
-
-use crate::protocol::MAX_FRAME;
+use tokio::sync::watch;
 
 pub type BoxRead = Box<dyn AsyncRead + Unpin + Send>;
 pub type BoxWrite = Box<dyn AsyncWrite + Unpin + Send>;
@@ -176,15 +175,25 @@ pub fn secure_halves(
     let (mut net_r, mut net_w) = stream.into_split();
     let (app, bridge) = tokio::io::duplex(256 * 1024);
     let (mut bridge_r, mut bridge_w) = tokio::io::split(bridge);
+    // Tie the two pump tasks together: when either side of the connection
+    // closes, the other half must stop promptly and release its socket half.
+    let (close_tx, close_rx) = watch::channel(false);
+    let mut close_rx_w = close_rx.clone();
+    let mut close_rx_r = close_rx;
+    let close_tx_w = close_tx.clone();
+    let close_tx_r = close_tx;
 
     // App -> network: read plaintext written by app, encrypt record, send.
     tokio::spawn(async move {
         let mut seq = 0u64;
         let mut buf = vec![0u8; RECORD_PLAIN_MAX];
         loop {
-            let n = match bridge_r.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let n = tokio::select! {
+                res = bridge_r.read(&mut buf) => match res {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+                _ = close_rx_w.changed() => break,
             };
             let ciphertext = match seal_record(&send_key, seq, buf[..n].to_vec()) {
                 Ok(c) => c,
@@ -199,6 +208,7 @@ pub fn secure_halves(
                 break;
             }
         }
+        let _ = close_tx_w.send(true);
         let _ = net_w.shutdown().await;
     });
 
@@ -207,15 +217,26 @@ pub fn secure_halves(
         let mut seq = 0u64;
         loop {
             let mut head = [0u8; 4];
-            if net_r.read_exact(&mut head).await.is_err() {
+            let header_ok = tokio::select! {
+                res = net_r.read_exact(&mut head) => res.is_ok(),
+                _ = close_rx_r.changed() => false,
+            };
+            if !header_ok {
                 break;
             }
             let len = u32::from_be_bytes(head) as usize;
-            if len < RECORD_OVERHEAD || len > MAX_FRAME as usize + RECORD_OVERHEAD {
+            // Our writer never emits records larger than RECORD_PLAIN_MAX;
+            // rejecting larger declared records prevents an untrusted peer from
+            // forcing a huge allocation with a forged 4-byte length.
+            if len < RECORD_OVERHEAD || len > RECORD_PLAIN_MAX + RECORD_OVERHEAD {
                 break;
             }
             let mut ciphertext = vec![0u8; len];
-            if net_r.read_exact(&mut ciphertext).await.is_err() {
+            let body_ok = tokio::select! {
+                res = net_r.read_exact(&mut ciphertext) => res.is_ok(),
+                _ = close_rx_r.changed() => false,
+            };
+            if !body_ok {
                 break;
             }
             let plaintext = match open_record(&recv_key, seq, ciphertext) {
@@ -223,12 +244,22 @@ pub fn secure_halves(
                 Err(_) => break,
             };
             seq = seq.wrapping_add(1);
-            if bridge_w.write_all(&plaintext).await.is_err()
-                || bridge_w.flush().await.is_err()
-            {
+            let write_ok = tokio::select! {
+                res = bridge_w.write_all(&plaintext) => res.is_ok(),
+                _ = close_rx_r.changed() => false,
+            };
+            if !write_ok {
+                break;
+            }
+            let flush_ok = tokio::select! {
+                res = bridge_w.flush() => res.is_ok(),
+                _ = close_rx_r.changed() => false,
+            };
+            if !flush_ok {
                 break;
             }
         }
+        let _ = close_tx_r.send(true);
         let _ = bridge_w.shutdown().await;
     });
 

@@ -17,7 +17,7 @@ use crate::state::{
     self, emit_transfer, new_id, now_ms, AppState, Peer, TextInfo, TransferFile, TransferInfo,
     TransferProgress, CHUNK_SIZE,
 };
-use crate::wire::{read_frame, write_json};
+use crate::wire::{read_frame_limited, write_frame, write_json};
 
 fn candidates(peer: &Peer, health: &HashMap<String, state::AddrHealth>) -> Vec<SocketAddr> {
     let mut all = Vec::new();
@@ -72,7 +72,7 @@ async fn connect_any(cands: &[SocketAddr]) -> Option<TcpStream> {
         set.spawn(async move {
             match tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(a)).await {
                 Ok(Ok(s)) => {
-                    let _ = s.set_nodelay(true);
+                    net::configure_tcp(&s);
                     Some(s)
                 }
                 Ok(Err(e)) => {
@@ -106,7 +106,7 @@ async fn connect_any_cancel(
         set.spawn(async move {
             match tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(a)).await {
                 Ok(Ok(s)) => {
-                    let _ = s.set_nodelay(true);
+                    net::configure_tcp(&s);
                     Some(s)
                 }
                 Ok(Err(e)) => {
@@ -182,10 +182,16 @@ async fn adopt_hello_ack(
     state: &Arc<AppState>,
     payload: &[u8],
     connected_addr: SocketAddr,
+    expected_device_id: &str,
 ) -> anyhow::Result<Endpoint> {
-    let ep: Endpoint = serde_json::from_slice(payload)?;
-    if ep.device_id.trim().is_empty() {
+    let mut ep: Endpoint = serde_json::from_slice(payload)?;
+    if !valid_device_id(&ep.device_id) {
         anyhow::bail!("invalid hello reply");
+    }
+    ep.addresses = net::sanitize_advertised_addresses(&ep.addresses);
+    sanitize_endpoint(&mut ep);
+    if ep.device_id != expected_device_id {
+        anyhow::bail!("unexpected peer identity");
     }
     let observed = net::socket_ip_string(connected_addr);
     if state::upsert_peer(state, ep.clone(), observed).await {
@@ -207,6 +213,7 @@ async fn perform_handshake(
     mut stream: TcpStream,
     control_addr: SocketAddr,
     cancel: Option<&Arc<AtomicBool>>,
+    expected_device_id: &str,
 ) -> anyhow::Result<ControlHandshake> {
     let live = || {
         cancel
@@ -216,9 +223,14 @@ async fn perform_handshake(
     let kp = crate::crypto::HandshakeKey::generate()?;
     let our_ep = our_endpoint(state, &kp.public_hex()).await;
     io_wait(live, 15, write_json(&mut stream, K_HELLO, &our_ep)).await?;
-    let (kind, payload) = io_wait(live, 15, read_frame(&mut stream)).await?;
+    let (kind, payload) = io_wait(
+        live,
+        15,
+        read_frame_limited(&mut stream, MAX_HANDSHAKE_FRAME),
+    )
+    .await?;
     let ack: Endpoint = match kind {
-        K_HELLO_ACK => adopt_hello_ack(state, &payload, control_addr).await?,
+        K_HELLO_ACK => adopt_hello_ack(state, &payload, control_addr, expected_device_id).await?,
         K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
         other => anyhow::bail!("unexpected hello reply frame {other}"),
     };
@@ -228,7 +240,7 @@ async fn perform_handshake(
                 let client_pub = kp.public;
                 Some(kp.derive_master(server_pub, client_pub, server_pub)?)
             }
-            None => None,
+            None => anyhow::bail!("invalid e2ee public key"),
         }
     } else {
         None
@@ -372,6 +384,34 @@ async fn send_files_impl(
         )
         .await;
     }
+    if inputs.len() > MAX_MANIFEST_FILES {
+        return fail_new(
+            &state,
+            &transfer_id,
+            &peer_id,
+            &peer_name,
+            &opts.room,
+            &opts.room_msg_id,
+            "too many files",
+        )
+        .await;
+    }
+    let total_input_bytes = inputs
+        .iter()
+        .try_fold(0u64, |acc, f| acc.checked_add(f.size))
+        .unwrap_or(u64::MAX);
+    if total_input_bytes > MAX_MANIFEST_TOTAL_BYTES {
+        return fail_new(
+            &state,
+            &transfer_id,
+            &peer_id,
+            &peer_name,
+            &opts.room,
+            &opts.room_msg_id,
+            "transfer too large",
+        )
+        .await;
+    }
 
     let mut metas = Vec::with_capacity(inputs.len());
     for (i, f) in inputs.iter().enumerate() {
@@ -397,7 +437,9 @@ async fn send_files_impl(
             status: "pending".into(),
         })
         .collect();
-    let total: u64 = metas.iter().map(|m| m.size).sum();
+    let total: u64 = metas
+        .iter()
+        .fold(0u64, |acc, m| acc.saturating_add(m.size));
     let info = TransferInfo {
         id: transfer_id.clone(),
         direction: "send".into(),
@@ -535,6 +577,8 @@ fn is_permanent_send_error(msg: &str) -> bool {
         "chunk too large",
         "chunk transfer id mismatch",
         "exceeds receiver size limit",
+        "manifest too large",
+        "frame too large",
     ];
     PATTERNS.iter().any(|p| m.contains(p))
 }
@@ -767,7 +811,12 @@ pub async fn send_room_text_reliable(
                     }
                     Err(e) => {
                         let msg = e.to_string();
-                        if msg.contains("does not support text") || msg.contains("too large") {
+                        if msg.contains("does not support text")
+                            || msg.contains("too large")
+                            || msg.contains("invalid text")
+                            || msg.contains("receiver rejected")
+                            || msg.contains("room name too long")
+                        {
                             state::text_outbox_remove(&state, &id, &target_id);
                             return Err(e);
                         }
@@ -815,7 +864,14 @@ async fn do_send_text(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let hs = perform_handshake(state, control, control_addr, None).await?;
+    let hs = perform_handshake(
+        state,
+        control,
+        control_addr,
+        None,
+        &peer.endpoint.device_id,
+    )
+    .await?;
     let mut r = hs.r;
     let mut w = hs.w;
     // Text sends have no cancellation flag; this closure only satisfies the
@@ -837,7 +893,12 @@ async fn do_send_text(
     )
     .await?;
 
-    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
+    let (kind, payload) = io_wait(
+        live,
+        15,
+        read_frame_limited(&mut r, MAX_CONTROL_REPLY_FRAME),
+    )
+    .await?;
     match kind {
         K_DONE => {
             let done = parse_done_payload(&payload)?;
@@ -924,7 +985,14 @@ async fn do_send_room_delete(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let hs = perform_handshake(state, control, control_addr, None).await?;
+    let hs = perform_handshake(
+        state,
+        control,
+        control_addr,
+        None,
+        &peer.endpoint.device_id,
+    )
+    .await?;
     let mut r = hs.r;
     let mut w = hs.w;
     let live = || false;
@@ -943,7 +1011,12 @@ async fn do_send_room_delete(
     )
     .await?;
 
-    let (kind, payload) = io_wait(live, 15, read_frame(&mut r)).await?;
+    let (kind, payload) = io_wait(
+        live,
+        15,
+        read_frame_limited(&mut r, MAX_CONTROL_REPLY_FRAME),
+    )
+    .await?;
     match kind {
         K_DONE => {
             let done = parse_done_payload(&payload)?;
@@ -1083,7 +1156,14 @@ async fn do_send(
         control_addr,
         connect_started.elapsed().as_millis() as u64,
     );
-    let hs = perform_handshake(state, control, control_addr, Some(cancel)).await?;
+    let hs = perform_handshake(
+        state,
+        control,
+        control_addr,
+        Some(cancel),
+        &peer.endpoint.device_id,
+    )
+    .await?;
     let mut r = hs.r;
     let mut w = hs.w;
     let session_key = hs.master;
@@ -1096,9 +1176,23 @@ async fn do_send(
         room: room.to_string(),
         room_msg_id: room_msg_id.to_string(),
     };
-    io_wait(cancelled, 15, write_json(&mut w, K_MANIFEST, &manifest)).await?;
+    let manifest_payload = serde_json::to_vec(&manifest)?;
+    if manifest_payload.len() > MAX_MANIFEST_FRAME {
+        anyhow::bail!("manifest too large");
+    }
+    io_wait(
+        cancelled,
+        15,
+        write_frame(&mut w, K_MANIFEST, &manifest_payload),
+    )
+    .await?;
     // Receivers may wait up to 120s for the user to approve the transfer.
-    let (kind, payload) = io_wait(cancelled, 150, read_frame(&mut r)).await?;
+    let (kind, payload) = io_wait(
+        cancelled,
+        150,
+        read_frame_limited(&mut r, MAX_NEED_FRAME),
+    )
+    .await?;
     let need: Need = match kind {
         K_NEED => serde_json::from_slice(&payload)?,
         K_ERROR => anyhow::bail!(parse_error_payload(&payload)),
@@ -1149,12 +1243,12 @@ async fn do_send(
     // Read the control channel in the background while data connections run:
     // this lets us notice a receiver-side cancel/reject promptly and also
     // preserves the final K_DONE frame after COMPLETE is sent.
-    let (ctrl_tx, mut ctrl_rx) = mpsc::unbounded_channel::<std::io::Result<(u8, Vec<u8>)>>();
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<std::io::Result<(u8, Vec<u8>)>>(32);
     let ctrl_task = tokio::spawn(async move {
         loop {
-            let res = read_frame(&mut r).await;
+            let res = read_frame_limited(&mut r, MAX_CONTROL_REPLY_FRAME).await;
             let is_err = res.is_err();
-            if ctrl_tx.send(res).is_err() {
+            if ctrl_tx.send(res).await.is_err() {
                 break;
             }
             if is_err {
@@ -1327,7 +1421,7 @@ async fn do_send(
 }
 
 async fn expect_done(
-    ctrl_rx: &mut mpsc::UnboundedReceiver<std::io::Result<(u8, Vec<u8>)>>,
+    ctrl_rx: &mut mpsc::Receiver<std::io::Result<(u8, Vec<u8>)>>,
     secs: u64,
     cancel: &AtomicBool,
 ) -> anyhow::Result<()> {
@@ -1409,7 +1503,7 @@ async fn worker(
         tokio::select! {
             res = &mut connect_fut => {
                 let s = res.map_err(|e| anyhow::anyhow!("connect failed: {e}"))?;
-                let _ = s.set_nodelay(true);
+                net::configure_tcp(&s);
                 break s;
             }
             _ = tokio::time::sleep(step) => {}
@@ -1498,7 +1592,12 @@ async fn worker(
             io_wait(aborted, 30, w.write_all(&buf)).await?;
             io_wait(aborted, 15, w.flush()).await?;
 
-            let (kind, payload) = io_wait(aborted, 30, read_frame(&mut r)).await?;
+            let (kind, payload) = io_wait(
+                aborted,
+                30,
+                read_frame_limited(&mut r, MAX_CONTROL_REPLY_FRAME),
+            )
+            .await?;
             let ack: ChunkAck = match kind {
                 K_CHUNK_ACK => serde_json::from_slice(&payload)?,
                 K_ERROR => anyhow::bail!("receiver error: {}", parse_error_payload(&payload)),

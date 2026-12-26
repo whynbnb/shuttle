@@ -133,10 +133,28 @@ fn known_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn load_known(data_dir: &std::path::Path) -> Vec<KnownPeer> {
-    std::fs::read_to_string(known_path(data_dir))
+    let mut peers: Vec<KnownPeer> = std::fs::read_to_string(known_path(data_dir))
         .ok()
         .and_then(|s| serde_json::from_str::<Vec<KnownPeer>>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    peers.retain(|p| protocol::valid_device_id(&p.id));
+    for p in &mut peers {
+        p.name = protocol::clean_text(&p.name, protocol::MAX_DEVICE_NAME_LEN);
+        p.platform = protocol::clean_text(&p.platform, protocol::MAX_PLATFORM_LEN);
+        p.room = protocol::clean_text(&p.room, protocol::MAX_ROOM_LEN);
+        p.capabilities = protocol::sanitize_capabilities(&p.capabilities);
+        p.addresses.truncate(net::MAX_PEER_ADDRESSES * 4);
+        for a in &mut p.addresses {
+            *a = protocol::clean_text(a, protocol::MAX_ADDR_TEXT_LEN);
+        }
+        if p.discovery_port == 0 {
+            p.discovery_port = protocol::default_discovery_port();
+        }
+    }
+    if peers.len() > 200 {
+        peers.drain(0..peers.len() - 200);
+    }
+    peers
 }
 
 fn save_known(data_dir: &std::path::Path, peers: &[KnownPeer]) {
@@ -145,7 +163,10 @@ fn save_known(data_dir: &std::path::Path, peers: &[KnownPeer]) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(s) = serde_json::to_string(peers) {
-        let _ = std::fs::write(p, s);
+        let tmp = data_dir.join("peers.json.tmp");
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
     }
 }
 
@@ -266,37 +287,41 @@ async fn recv_loop_v6(state: Arc<AppState>, sock: Arc<UdpSocket>) {
 }
 
 async fn handle_packet(state: &Arc<AppState>, data: &[u8], src: SocketAddr, sock: &Arc<UdpSocket>) {
+    if data.len() > 8192 {
+        return;
+    }
     let Ok(a) = serde_json::from_slice::<Announce>(data) else {
         return;
     };
     if a.t != "announce" && a.t != "probe" {
         return;
     }
-    if a.id == state.device_id || a.id.is_empty() {
+    let id = protocol::clean_device_id(&a.id);
+    if id.is_empty() || id == state.device_id || !protocol::valid_device_id(&id) {
         return;
     }
-    let ep = Endpoint {
-        device_id: a.id.clone(),
-        device_name: if a.name.trim().is_empty() {
-            "Unknown".into()
-        } else {
-            a.name.clone()
-        },
-        platform: a.platform.clone(),
+    if a.tcp_port == 0 {
+        return;
+    }
+    let mut ep = Endpoint {
+        device_id: id,
+        device_name: protocol::clean_text(&a.name, protocol::MAX_DEVICE_NAME_LEN),
+        platform: protocol::clean_text(&a.platform, protocol::MAX_PLATFORM_LEN),
         version: a.v,
         tcp_port: a.tcp_port,
-        discovery_port: a.discovery_port,
-        room: if a.room.trim().is_empty() {
-            protocol::default_room()
+        discovery_port: if a.discovery_port == 0 {
+            protocol::default_discovery_port()
         } else {
-            a.room.clone()
+            a.discovery_port
         },
-        capabilities: protocol::sanitize_capabilities(&a.capabilities),
+        room: protocol::clean_text(&a.room, protocol::MAX_ROOM_LEN),
+        capabilities: a.capabilities,
         addresses: net::sanitize_advertised_addresses(&a.addresses),
         pub_key: String::new(),
     };
+    protocol::sanitize_endpoint(&mut ep);
     let addr = net::socket_ip_string(src);
-    if upsert_peer(state, ep.clone(), addr).await {
+    if upsert_peer(state, ep, addr).await {
         emit_peers(state).await;
     }
 
@@ -613,6 +638,8 @@ mod tests {
             cancel: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             recv_cancel: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             pending: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            resume_lock: tokio::sync::Mutex::new(()),
+            incoming_ids: std::sync::Mutex::new(std::collections::HashSet::new()),
             scan_notify: tokio::sync::Notify::new(),
             peer_notify: tokio::sync::Notify::new(),
             event_tx: tx,
@@ -658,6 +685,34 @@ mod tests {
             let p = peers.get("multi-peer").expect("peer stored");
             assert!(p.addresses.contains(&"192.168.1.10".to_string()));
             assert!(p.addresses.contains(&"10.0.0.10".to_string()));
+        }
+
+        // Malformed/spoofed announcements are rejected or bounded.
+        let bad_id = serde_json::json!({
+            "t": "announce", "id": "bad\nid", "tcp_port": 53319
+        });
+        handle_packet(&state, bad_id.to_string().as_bytes(), src, &sock).await;
+        assert!(!state.peers.read().await.contains_key("bad\nid"));
+
+        let zero_port = serde_json::json!({
+            "t": "announce", "id": "zero-port", "tcp_port": 0
+        });
+        handle_packet(&state, zero_port.to_string().as_bytes(), src, &sock).await;
+        assert!(!state.peers.read().await.contains_key("zero-port"));
+
+        let mut noisy = serde_json::json!({
+            "t": "announce", "id": "noisy-peer", "tcp_port": 53319,
+            "reply": true, "name": "n".repeat(1000), "platform": "p".repeat(300),
+            "room": "r".repeat(300)
+        });
+        noisy["reply"] = serde_json::json!(true);
+        handle_packet(&state, noisy.to_string().as_bytes(), src, &sock).await;
+        {
+            let peers = state.peers.read().await;
+            let p = peers.get("noisy-peer").expect("bounded peer stored");
+            assert!(p.endpoint.device_name.chars().count() <= protocol::MAX_DEVICE_NAME_LEN);
+            assert!(p.endpoint.platform.chars().count() <= protocol::MAX_PLATFORM_LEN);
+            assert!(p.endpoint.room.chars().count() <= protocol::MAX_ROOM_LEN);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

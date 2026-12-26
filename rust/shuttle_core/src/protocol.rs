@@ -29,6 +29,78 @@ pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
 /// Maximum size of a single text/clipboard message (UTF-8 bytes).
 pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
+// ---- ingress limits ----
+// Frames are allocated from the declared length, so each protocol phase gets a
+// tight upper bound instead of a blanket 64 MiB allocation from untrusted data.
+pub const MAX_HANDSHAKE_FRAME: usize = 64 * 1024;
+pub const MAX_CHUNK_HEAD_FRAME: usize = 16 * 1024;
+pub const MAX_CONTROL_REPLY_FRAME: usize = 64 * 1024;
+/// JSON escaping can expand text up to ~6x; keep the wire budget bounded.
+pub const MAX_TEXT_FRAME: usize = 8 * 1024 * 1024;
+pub const MAX_DELETE_FRAME: usize = 64 * 1024;
+pub const MAX_MANIFEST_FRAME: usize = 16 * 1024 * 1024;
+pub const MAX_NEED_FRAME: usize = 16 * 1024 * 1024;
+
+pub const MAX_DEVICE_ID_LEN: usize = 128;
+pub const MAX_DEVICE_NAME_LEN: usize = 256;
+pub const MAX_PLATFORM_LEN: usize = 64;
+pub const MAX_ROOM_LEN: usize = 128;
+pub const MAX_MESSAGE_ID_LEN: usize = 128;
+pub const MAX_ADDR_TEXT_LEN: usize = 256;
+
+pub const MAX_MANIFEST_FILES: usize = 100_000;
+/// Upper bound on total bytes accepted in a single manifest (16 TiB).
+/// Keeps chunk bitmaps bounded and prevents u64 overflow / absurd sparse files.
+pub const MAX_MANIFEST_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024 * 1024;
+pub const MAX_MANIFEST_ROOT_LEN: usize = 4096;
+pub const MAX_QUICK_LEN: usize = 128;
+
+/// Trim whitespace, drop control characters and bound by character count.
+pub fn clean_text(raw: &str, max_chars: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+pub fn clean_device_id(raw: &str) -> String {
+    clean_text(raw, MAX_DEVICE_ID_LEN)
+}
+
+pub fn valid_device_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && id.len() <= MAX_DEVICE_ID_LEN
+        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// Normalize untrusted endpoint metadata before storing it in peer state.
+pub fn sanitize_endpoint(ep: &mut Endpoint) {
+    ep.device_id = clean_device_id(&ep.device_id);
+    let name = clean_text(&ep.device_name, MAX_DEVICE_NAME_LEN);
+    ep.device_name = if name.is_empty() {
+        "Unknown".into()
+    } else {
+        name
+    };
+    ep.platform = clean_text(&ep.platform, MAX_PLATFORM_LEN);
+    let room = clean_text(&ep.room, MAX_ROOM_LEN);
+    ep.room = if room.is_empty() {
+        default_room()
+    } else {
+        room
+    };
+    ep.capabilities = sanitize_capabilities(&ep.capabilities);
+    ep.pub_key = ep
+        .pub_key
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(128)
+        .collect();
+}
+
 // ---- optional feature capabilities ----
 // Core discovery + file/folder transfer is the baseline transfer path and
 // needs no capability flag. Optional features must advertise a capability and
@@ -353,5 +425,29 @@ mod tests {
         assert!(!supports_capability(&[], CAP_ROOM_DELETE));
         assert_eq!(negotiated_version(VERSION, 99), 1);
         assert_eq!(negotiated_version(VERSION, 0), 1);
+    }
+
+    #[test]
+    fn endpoint_sanitization_bounds_untrusted_metadata() {
+        assert!(!valid_device_id(""));
+        assert!(!valid_device_id("bad\nid"));
+        assert!(!valid_device_id("bad id"));
+        assert!(!valid_device_id(&"x".repeat(MAX_DEVICE_ID_LEN + 1)));
+        assert!(valid_device_id("peer-1234"));
+
+        let mut ep: Endpoint = serde_json::from_str(
+            r#"{"device_id":"peer-1","device_name":"  bad\nname  ","platform":"x","room":"","capabilities":["e2ee"]}"#,
+        )
+        .unwrap();
+        ep.device_name = format!("  bad\n{}  ", "n".repeat(500));
+        ep.platform = "p".repeat(200);
+        ep.pub_key = "zzzz".into();
+        sanitize_endpoint(&mut ep);
+        assert!(!ep.device_name.contains('\n'));
+        assert!(ep.device_name.chars().count() <= MAX_DEVICE_NAME_LEN);
+        assert!(ep.platform.chars().count() <= MAX_PLATFORM_LEN);
+        assert_eq!(ep.room, default_room());
+        assert!(ep.pub_key.is_empty());
+        assert!(supports_capability(&ep.capabilities, CAP_E2EE));
     }
 }

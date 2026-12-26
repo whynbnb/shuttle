@@ -113,6 +113,11 @@ byte 5..    : payload (JSON or raw binary)
 ```
 
 - Maximum frame length: `MAX_FRAME = 64 MiB`.
+- Receivers apply tighter per-phase ingress budgets to avoid allocating large
+  buffers from untrusted headers: handshake/data hello 64 KiB, chunk header
+  16 KiB, text frame 8 MiB, room-delete 64 KiB, manifest/need 16 MiB. Manifests
+  are also bounded to 100,000 files and 16 TiB total; endpoint metadata,
+  capabilities, addresses and connection/transfer counts are bounded as well.
 - Fixed data chunk size: `CHUNK_SIZE = 4 MiB`; each chunk is written in order.
 - Assigned frame kind constants (must not be renumbered):
   `K_HELLO=1`, `K_HELLO_ACK=2`, `K_MANIFEST=3`, `K_NEED=4`, `K_COMPLETE=5`,

@@ -326,6 +326,10 @@ pub struct ActiveRecv {
     /// Per-transfer E2EE master key, present when the control connection
     /// negotiated the `e2ee` capability.
     pub session_key: Option<[u8; 32]>,
+    /// Peer IP that opened the control connection; data connections must match.
+    pub peer_ip: std::net::IpAddr,
+    /// Data connection indexes already accepted for this transfer.
+    pub data_indices: std::sync::Mutex<HashSet<u32>>,
 }
 
 pub struct RecvSession {
@@ -381,6 +385,13 @@ pub struct AppState {
     /// transfer id can never overwrite a local outgoing transfer's flag).
     pub recv_cancel: RwLock<HashMap<String, Arc<AtomicBool>>>,
     pub pending: tokio::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// Serializes resume bitmap snapshots so concurrent data workers cannot
+    /// overwrite a newer checkpoint with an older one.
+    pub resume_lock: tokio::sync::Mutex<()>,
+    /// Transfer IDs currently reserved by an incoming control handler. Held
+    /// from manifest validation through completion so concurrent duplicate
+    /// manifests cannot race filesystem/session setup.
+    pub incoming_ids: std::sync::Mutex<HashSet<String>>,
     /// Wakes the discovery announcer for a user-triggered scan.
     pub scan_notify: tokio::sync::Notify,
     /// Wakes the announcer when a peer is newly seen so it can switch from
@@ -599,6 +610,8 @@ pub fn init_state(cfg: Config) -> (Arc<AppState>, mpsc::UnboundedReceiver<Event>
         cancel: RwLock::new(HashMap::new()),
         recv_cancel: RwLock::new(HashMap::new()),
         pending: tokio::sync::Mutex::new(HashMap::new()),
+        resume_lock: tokio::sync::Mutex::new(()),
+        incoming_ids: std::sync::Mutex::new(HashSet::new()),
         scan_notify: tokio::sync::Notify::new(),
         peer_notify: tokio::sync::Notify::new(),
         event_tx: tx,
@@ -712,10 +725,25 @@ fn merge_peer_addresses(
     out
 }
 
+/// Maximum number of peer records kept in memory. Prevents spoofed discovery
+/// floods with random device IDs from growing the map without bound.
+pub const MAX_PEERS: usize = 512;
+
 pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> bool {
     // Returns whether the observable peer snapshot changed.
     let mut ep = ep;
-    let observed = addr.trim().to_string();
+    if !crate::protocol::valid_device_id(&ep.device_id) {
+        return false;
+    }
+    crate::protocol::sanitize_endpoint(&mut ep);
+    let raw_observed = addr.trim();
+    let observed = if raw_observed.is_empty() {
+        String::new()
+    } else if net::peer_socket_addr(raw_observed, 1).is_some() {
+        raw_observed.to_string()
+    } else {
+        return false;
+    };
     let advertised = net::sanitize_advertised_addresses(&ep.addresses);
     ep.addresses = advertised.clone();
 
@@ -748,6 +776,19 @@ pub async fn upsert_peer(state: &Arc<AppState>, ep: Endpoint, addr: String) -> b
             }
         }
         None => {
+            if peers.len() >= MAX_PEERS {
+                // Drop the least-recently-seen entry to make room.
+                if let Some(oldest) = peers
+                    .iter()
+                    .min_by_key(|(_, p)| p.last_seen)
+                    .map(|(id, _)| id.clone())
+                {
+                    peers.remove(&oldest);
+                }
+                if peers.len() >= MAX_PEERS {
+                    return false;
+                }
+            }
             let addresses = merge_peer_addresses(&[], &observed, &advertised);
             ep.addresses = advertised;
             peers.insert(
@@ -790,6 +831,10 @@ pub fn mark_addr_failure(state: &Arc<AppState>, addr: SocketAddr) {
         let entry = map.entry(addr_health_key(addr)).or_default();
         entry.last_failure = now_ms();
         entry.fail_count = entry.fail_count.saturating_add(1);
+        if map.len() > 256 {
+            let cutoff = now_ms().saturating_sub(300_000);
+            map.retain(|_, h| h.last_success.max(h.last_failure) >= cutoff);
+        }
     }
 }
 
