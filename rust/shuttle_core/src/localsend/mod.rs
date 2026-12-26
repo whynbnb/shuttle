@@ -97,6 +97,7 @@ pub struct SessionFile {
 }
 
 pub struct IncomingSession {
+    pub sender_ip: String,
     pub sender_alias: String,
     pub sender_fingerprint: String,
     pub files: HashMap<String, SessionFile>,
@@ -133,6 +134,7 @@ pub struct LsState {
     pub transfers: VecDeque<TransferEntry>,
     pub reserved_paths: HashSet<PathBuf>,
     pub temp_files: HashSet<PathBuf>,
+    pub discovery_seen: HashMap<String, u64>,
 }
 
 pub fn new_id() -> String {
@@ -251,7 +253,7 @@ pub fn upsert_peer(
     if info.fingerprint.trim().is_empty() {
         info.fingerprint = format!("{}:{}", address, info.port);
     }
-    if info.fingerprint == st.fingerprint {
+    if info.fingerprint.eq_ignore_ascii_case(&st.fingerprint) {
         return;
     }
     let port = if info.port == 0 {
@@ -350,8 +352,10 @@ pub fn update_transfer_progress(
     *last_update = now;
     let mut st = lock_state(state);
     if let Some(t) = st.transfers.iter_mut().find(|t| t.id == id) {
-        t.done = done;
-        t.updated_ms = now;
+        if t.status == "waiting" || t.status == "active" {
+            t.done = done;
+            t.updated_ms = now;
+        }
     }
 }
 
@@ -425,6 +429,7 @@ pub fn respond_pending(
         st.sessions.insert(
             session_id.clone(),
             IncomingSession {
+                sender_ip: pending.peer_ip.clone(),
                 sender_alias: pending.info.alias.clone(),
                 sender_fingerprint: pending.info.fingerprint.clone(),
                 files,
@@ -494,7 +499,13 @@ pub fn api_open(config_json: &str) -> String {
     };
     api_close();
     let cfg = resolve_config(input);
-    let _ = std::fs::create_dir_all(&cfg.download_dir);
+    if let Err(e) = std::fs::create_dir_all(&cfg.download_dir) {
+        return serde_json::json!({
+            "ok": false,
+            "error": format!("cannot create download directory: {}", e)
+        })
+        .to_string();
+    }
     let identity = match tls::load_or_create_identity(&cfg.data_dir) {
         Ok(id) => Arc::new(id),
         Err(e) => {
@@ -552,6 +563,7 @@ pub fn api_open(config_json: &str) -> String {
         transfers: VecDeque::new(),
         reserved_paths: HashSet::new(),
         temp_files: HashSet::new(),
+        discovery_seen: HashMap::new(),
     }));
 
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
@@ -735,7 +747,10 @@ pub fn api_poll() -> String {
                 file_type: f.file_type.clone().unwrap_or_default(),
             })
             .collect(),
-        total_size: p.files.iter().map(|f| f.size).sum(),
+        total_size: p
+            .files
+            .iter()
+            .fold(0u64, |acc, f| acc.saturating_add(f.size)),
         created_at: p.created_ms,
     });
 

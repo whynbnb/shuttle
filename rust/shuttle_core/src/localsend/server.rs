@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -64,12 +64,23 @@ async fn collect_body(body: Incoming, limit: usize) -> Result<Bytes, String> {
     Ok(Bytes::from(out))
 }
 
+const MAX_CONNECTIONS: usize = 128;
+
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub async fn run_server(
     listener: TcpListener,
     acceptor: TlsAcceptor,
     state: Arc<Mutex<LsState>>,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) {
+    let active = Arc::new(AtomicUsize::new(0));
     loop {
         let accepted = tokio::select! {
             _ = cancel.changed() => break,
@@ -83,9 +94,16 @@ pub async fn run_server(
             }
         };
         let _ = tcp.set_nodelay(true);
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+            active.fetch_sub(1, Ordering::AcqRel);
+            drop(tcp);
+            continue;
+        }
+        let guard = ConnectionGuard(active.clone());
         let acceptor = acceptor.clone();
         let state = state.clone();
         tokio::spawn(async move {
+            let _guard = guard;
             let tls =
                 match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
                     Ok(Ok(stream)) => stream,
@@ -117,7 +135,7 @@ async fn handle(
         }
         ("POST", "/api/localsend/v2/register") => handle_register(req, peer, state).await,
         ("POST", "/api/localsend/v2/prepare-upload") => handle_prepare(req, peer, state).await,
-        ("POST", "/api/localsend/v2/upload") => handle_upload(req, query, state).await,
+        ("POST", "/api/localsend/v2/upload") => handle_upload(req, query, peer, state).await,
         ("POST", "/api/localsend/v2/cancel") => handle_cancel(query, peer, state),
         _ => message_response(404, "not found"),
     };
@@ -159,6 +177,15 @@ async fn handle_prepare(
     if files.is_empty() {
         return message_response(400, "no files");
     }
+    if files.len() > 2000 {
+        return message_response(400, "too many files");
+    }
+    if files
+        .iter()
+        .any(|f| f.id.is_empty() || f.id.len() > 256 || f.file_name.len() > 4096)
+    {
+        return message_response(400, "invalid file metadata");
+    }
     if info.fingerprint.starts_with("unknown:") || info.fingerprint.trim().is_empty() {
         info.fingerprint = format!("{}:{}", peer.ip(), info.port);
     }
@@ -168,7 +195,7 @@ async fn handle_prepare(
     let (tx, rx) = tokio::sync::oneshot::channel::<PrepareDecision>();
     {
         let mut st = lock_state(&state);
-        if st.pending.is_some() {
+        if st.pending.is_some() || st.sessions.len() >= 8 {
             return message_response(409, "Blocked by another session");
         }
         st.pending = Some(PendingIncoming {
@@ -178,6 +205,32 @@ async fn handle_prepare(
             files,
             created_ms: now_ms(),
             responder: Some(tx),
+        });
+    }
+    // Clean up the pending prompt after 90 s even if the HTTP handler future
+    // was dropped because the sender disconnected.
+    {
+        let cleanup_state = state.clone();
+        let cleanup_id = request_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(90)).await;
+            let mut st = lock_state(&cleanup_state);
+            if st
+                .pending
+                .as_ref()
+                .map(|p| p.request_id == cleanup_id)
+                .unwrap_or(false)
+            {
+                if let Some(pending) = st.pending.take() {
+                    if let Some(tx) = pending.responder {
+                        let _ = tx.send(PrepareDecision {
+                            accepted: false,
+                            session_id: String::new(),
+                            tokens: std::collections::HashMap::new(),
+                        });
+                    }
+                }
+            }
         });
     }
     let decision = match tokio::time::timeout(Duration::from_secs(90), rx).await {
@@ -231,13 +284,21 @@ fn handle_cancel(
     if session_id.is_empty() {
         return message_response(400, "missing sessionId");
     }
-    cancel_session_internal(&mut st, &session_id);
+    let allowed = st
+        .sessions
+        .get(&session_id)
+        .map(|s| s.sender_ip == peer.ip().to_string())
+        .unwrap_or(false);
+    if allowed {
+        cancel_session_internal(&mut st, &session_id);
+    }
     empty_response(200)
 }
 
 async fn handle_upload(
     req: Request<Incoming>,
     query: std::collections::HashMap<String, String>,
+    peer: SocketAddr,
     state: Arc<Mutex<LsState>>,
 ) -> Response<Full<Bytes>> {
     let session_id = query.get("sessionId").cloned().unwrap_or_default();
@@ -251,6 +312,7 @@ async fn handle_upload(
         final_path: PathBuf,
         temp_path: PathBuf,
         expected_size: u64,
+        expected_sha256: Option<String>,
         transfer_id: String,
         cancel: Arc<std::sync::atomic::AtomicBool>,
     }
@@ -259,12 +321,15 @@ async fn handle_upload(
         let mut st = lock_state(&state);
         let dir = PathBuf::from(st.cfg.download_dir.clone());
         let _ = std::fs::create_dir_all(&dir);
-        let (file_name, expected_size, existing_tid) = {
+        let (file_name, expected_size, expected_sha256, existing_tid) = {
             let Some(session) = st.sessions.get(&session_id) else {
-                return message_response(404, "session not found");
+                return message_response(403, "Invalid token or IP address");
             };
+            if session.sender_ip != peer.ip().to_string() {
+                return message_response(403, "invalid token");
+            }
             let Some(sf) = session.files.get(&file_id) else {
-                return message_response(404, "file not found");
+                return message_response(403, "Invalid token or IP address");
             };
             if sf.token != token {
                 return message_response(403, "invalid token");
@@ -277,6 +342,11 @@ async fn handle_upload(
             (
                 sf.file.file_name.clone(),
                 sf.file.size,
+                sf.file
+                    .sha256
+                    .clone()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
                 sf.transfer_id.clone(),
             )
         };
@@ -329,6 +399,7 @@ async fn handle_upload(
             t.updated_ms = now_ms();
         }
         if let Some(session) = st.sessions.get_mut(&session_id) {
+            session.created_ms = now_ms();
             if let Some(sf) = session.files.get_mut(&file_id) {
                 sf.status = "active".to_string();
                 sf.temp_path = Some(temp_path.clone());
@@ -339,6 +410,7 @@ async fn handle_upload(
             final_path,
             temp_path,
             expected_size,
+            expected_sha256,
             transfer_id,
             cancel,
         }
@@ -356,11 +428,16 @@ async fn handle_upload(
                 &plan.final_path,
                 false,
                 &format!("cannot create file: {}", e),
+                400,
             )
             .await;
         }
     };
     let mut writer = tokio::io::BufWriter::with_capacity(1024 * 1024, file);
+    let mut hasher = plan
+        .expected_sha256
+        .as_ref()
+        .map(|_| ring::digest::Context::new(&ring::digest::SHA256));
     let mut body = req.into_body();
     let mut received: u64 = 0;
     let mut last_update = 0u64;
@@ -378,13 +455,16 @@ async fn handle_upload(
                     if data.is_empty() {
                         continue;
                     }
-                    if received + data.len() as u64 > plan.expected_size {
+                    if data.len() as u64 > plan.expected_size.saturating_sub(received) {
                         failure = Some("size mismatch".to_string());
                         break;
                     }
                     if let Err(e) = writer.write_all(&data).await {
                         failure = Some(format!("write failed: {}", e));
                         break;
+                    }
+                    if let Some(h) = hasher.as_mut() {
+                        h.update(&data);
                     }
                     received += data.len() as u64;
                     update_transfer_progress(
@@ -411,7 +491,30 @@ async fn handle_upload(
     if failure.is_none() && received != plan.expected_size {
         failure = Some("size mismatch".to_string());
     }
+    if failure.is_none() && plan.cancel.load(Ordering::Acquire) {
+        cancelled = true;
+        failure = Some("cancelled".to_string());
+    }
+    if failure.is_none() {
+        if let (Some(hasher), Some(expected)) = (hasher.take(), plan.expected_sha256.as_deref()) {
+            let digest = hasher.finish();
+            let mut actual = String::with_capacity(64);
+            for b in digest.as_ref() {
+                actual.push_str(&format!("{:02X}", b));
+            }
+            if !actual.eq_ignore_ascii_case(expected) {
+                failure = Some("checksum mismatch".to_string());
+            }
+        }
+    }
     if let Some(error) = failure {
+        let status = if cancelled {
+            403
+        } else if error == "checksum mismatch" {
+            422
+        } else {
+            400
+        };
         return finish_failed(
             &state,
             &session_id,
@@ -421,6 +524,7 @@ async fn handle_upload(
             &plan.final_path,
             cancelled,
             &error,
+            status,
         )
         .await;
     }
@@ -434,34 +538,58 @@ async fn handle_upload(
             &plan.final_path,
             false,
             &format!("cannot finalize file: {}", e),
+            400,
         )
         .await;
     }
-    {
+    let cancelled_now = {
         let mut st = lock_state(&state);
+        let cancelled_now = st
+            .transfers
+            .iter()
+            .find(|t| t.id == plan.transfer_id)
+            .map(|t| t.cancel.load(Ordering::Acquire))
+            .unwrap_or(false)
+            || !st.sessions.contains_key(&session_id);
         st.temp_files.remove(&plan.temp_path);
         st.reserved_paths.remove(&plan.final_path);
-        if let Some(t) = st.transfers.iter_mut().find(|t| t.id == plan.transfer_id) {
-            t.status = "completed".to_string();
-            t.done = t.size;
-            t.path = plan.final_path.to_string_lossy().into_owned();
-            t.updated_ms = now_ms();
-        }
-        let mut remove_session = false;
-        if let Some(session) = st.sessions.get_mut(&session_id) {
-            if let Some(sf) = session.files.get_mut(&file_id) {
-                sf.status = "done".to_string();
-                sf.temp_path = None;
-                sf.final_path = Some(plan.final_path.clone());
+        if cancelled_now {
+            if let Some(t) = st.transfers.iter_mut().find(|t| t.id == plan.transfer_id) {
+                if t.status == "active" || t.status == "waiting" {
+                    t.status = "cancelled".to_string();
+                    t.error = None;
+                    t.updated_ms = now_ms();
+                }
             }
-            session.remaining = session.remaining.saturating_sub(1);
-            if session.remaining == 0 {
-                remove_session = true;
+        } else {
+            if let Some(t) = st.transfers.iter_mut().find(|t| t.id == plan.transfer_id) {
+                t.status = "completed".to_string();
+                t.done = t.size;
+                t.path = plan.final_path.to_string_lossy().into_owned();
+                t.updated_ms = now_ms();
+            }
+            let mut remove_session = false;
+            if let Some(session) = st.sessions.get_mut(&session_id) {
+                session.created_ms = now_ms();
+                if let Some(sf) = session.files.get_mut(&file_id) {
+                    sf.status = "done".to_string();
+                    sf.temp_path = None;
+                    sf.final_path = Some(plan.final_path.clone());
+                }
+                session.remaining = session.remaining.saturating_sub(1);
+                if session.remaining == 0 {
+                    remove_session = true;
+                }
+            }
+            if remove_session {
+                st.sessions.remove(&session_id);
             }
         }
-        if remove_session {
-            st.sessions.remove(&session_id);
-        }
+        cancelled_now
+    };
+    if cancelled_now {
+        let _ = tokio::fs::remove_file(&plan.final_path).await;
+        return message_response(403, "cancelled");
     }
     empty_response(200)
 }
@@ -475,12 +603,14 @@ async fn finish_failed(
     final_path: &PathBuf,
     cancelled: bool,
     error: &str,
+    status: u16,
 ) -> Response<Full<Bytes>> {
     let _ = tokio::fs::remove_file(temp_path).await;
     let mut st = lock_state(state);
     st.temp_files.remove(temp_path);
     st.reserved_paths.remove(final_path);
     if let Some(session) = st.sessions.get_mut(session_id) {
+        session.created_ms = now_ms();
         if let Some(sf) = session.files.get_mut(file_id) {
             if sf.status == "active" {
                 sf.status = "pending".to_string();
@@ -503,6 +633,6 @@ async fn finish_failed(
     if cancelled {
         message_response(403, "cancelled")
     } else {
-        message_response(400, error)
+        message_response(status, error)
     }
 }

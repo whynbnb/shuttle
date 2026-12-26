@@ -86,8 +86,8 @@
   - 实现 `GET /api/localsend/v2/info`、`POST /api/localsend/v2/register`、
     `POST /api/localsend/v2/prepare-upload`、`POST /api/localsend/v2/upload` 与
     `POST /api/localsend/v2/cancel`；
-  - 支持最多 4 个文件并行上传、1 MiB 流式缓冲、入站请求接收/拒绝确认、手动填写
-    地址添加设备以及防路径穿越的安全重命名。
+  - 支持最多 4 个文件并行上传、1 MiB 流式缓冲、入站请求接收/拒绝确认、可选的
+    SHA-256 校验、手动填写地址添加设备以及防路径穿越的安全重命名。
 - **范围**：该隔离模式仅实现基础文件传输（不支持聊天、文件夹、PIN、下载 API 或
   WebRTC）。若官方 LocalSend 应用已占用本机 `53317` 端口，打开此页面会显示端口
   绑定错误，而不会干扰对方。

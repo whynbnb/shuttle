@@ -231,7 +231,7 @@ fn identity_dir(data_dir: &str) -> PathBuf {
 /// first use. The identity lives in its own isolated subdirectory.
 pub fn load_or_create_identity(data_dir: &str) -> Result<Identity, String> {
     let dir = identity_dir(data_dir);
-    let _ = fs::create_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create identity directory: {}", e))?;
     let cert_path = dir.join("cert.der");
     let key_path = dir.join("key.pk8");
     if let (Ok(cert_der), Ok(key_pkcs8)) = (fs::read(&cert_path), fs::read(&key_path)) {
@@ -254,8 +254,10 @@ pub fn load_or_create_identity(data_dir: &str) -> Result<Identity, String> {
     }
 
     let identity = generate_identity()?;
-    let _ = fs::write(&cert_path, &identity.cert_der);
-    let _ = fs::write(&key_path, &identity.key_pkcs8);
+    fs::write(&cert_path, &identity.cert_der)
+        .map_err(|e| format!("cannot save certificate: {}", e))?;
+    fs::write(&key_path, &identity.key_pkcs8)
+        .map_err(|e| format!("cannot save private key: {}", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

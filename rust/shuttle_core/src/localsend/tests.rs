@@ -50,6 +50,7 @@ fn test_state(
         transfers: VecDeque::new(),
         reserved_paths: HashSet::new(),
         temp_files: HashSet::new(),
+        discovery_seen: HashMap::new(),
     }));
     (state, identity)
 }
@@ -144,6 +145,19 @@ fn sanitizes_file_names_and_avoids_collisions() {
     reserved.insert(p1.clone());
     let p2 = super::proto::unique_path(&dir, "hello.txt", &reserved);
     assert_eq!(p2.file_name().unwrap(), "hello (2).txt");
+
+    // Multi-byte names are limited by UTF-8 byte length, not char count.
+    let long_cn = format!("{}.txt", "汉".repeat(100));
+    let sanitized = sanitize_file_name(&long_cn);
+    assert!(sanitized.len() <= 180, "len={}", sanitized.len());
+    assert!(sanitized.ends_with(".txt"));
+    let long_no_ext = "汉".repeat(100);
+    let sanitized2 = sanitize_file_name(&long_no_ext);
+    assert!(sanitized2.len() <= 180, "len={}", sanitized2.len());
+    assert!(std::str::from_utf8(sanitized2.as_bytes()).is_ok());
+
+    let fp = super::proto::canonical_fingerprint(&"ab".repeat(32));
+    assert_eq!(fp, "AB".repeat(32));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -579,5 +593,112 @@ async fn client_presents_certificate_for_mtls_and_pins_server() {
         server_id.fingerprint
     );
     let _ = client_state;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upload_checksum_mismatch_is_rejected() {
+    let root = temp_dir("hash");
+    let (receiver_state, receiver_id) = test_state(&root.join("receiver"), "Receiver", 0, 0);
+    let (sender_state, sender_id) = test_state(&root.join("sender"), "Sender", 0, 0);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls::server_config(&receiver_id).unwrap());
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(run_server(listener, acceptor, receiver_state.clone(), rx));
+
+    let payload = b"actual bytes";
+    let wrong_sha = tls::sha256_hex(b"different bytes");
+    let info = super::current_info(&sender_state, None);
+    let prepare = serde_json::json!({
+        "info": info,
+        "files": {
+            "file-1": {
+                "id": "file-1",
+                "fileName": "check.bin",
+                "size": payload.len(),
+                "fileType": "application/octet-stream",
+                "sha256": wrong_sha,
+            }
+        }
+    });
+
+    let accept_state = receiver_state.clone();
+    let accept_task = tokio::spawn(async move {
+        let found = wait_for(
+            || {
+                {
+                    accept_state
+                        .lock()
+                        .unwrap()
+                        .pending
+                        .as_ref()
+                        .map(|p| p.request_id.clone())
+                }
+                .is_some()
+            },
+            Duration::from_secs(5),
+        )
+        .await;
+        if found {
+            let st = accept_state.lock().unwrap();
+            let id = st.pending.as_ref().unwrap().request_id.clone();
+            drop(st);
+            let _ = respond_pending(&accept_state, &id, true);
+        }
+    });
+
+    let prepare_body = serde_json::to_vec(&prepare).unwrap();
+    let resp = client::http_request(
+        "127.0.0.1",
+        addr.port(),
+        "POST",
+        "/api/localsend/v2/prepare-upload",
+        Some(&prepare_body),
+        &sender_id,
+        None,
+    )
+    .await
+    .unwrap();
+    accept_task.await.unwrap();
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    let parsed: super::proto::PrepareUploadResponse = serde_json::from_slice(&resp.body).unwrap();
+    let token = parsed.files.get("file-1").unwrap();
+    let upload_path = format!(
+        "/api/localsend/v2/upload?sessionId={}&fileId=file-1&token={}",
+        parsed.session_id, token
+    );
+    let upload = client::http_request(
+        "127.0.0.1",
+        addr.port(),
+        "POST",
+        &upload_path,
+        Some(payload),
+        &sender_id,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        upload.status,
+        422,
+        "{}",
+        String::from_utf8_lossy(&upload.body)
+    );
+    assert!(!root
+        .join("receiver")
+        .join("downloads")
+        .join("check.bin")
+        .exists());
+    let st = receiver_state.lock().unwrap();
+    assert!(st.temp_files.is_empty());
+    let t = st
+        .transfers
+        .iter()
+        .find(|t| t.direction == "receive")
+        .unwrap();
+    assert_eq!(t.status, "failed");
+    assert_eq!(t.error.as_deref(), Some("checksum mismatch"));
+    drop(st);
     let _ = std::fs::remove_dir_all(root);
 }

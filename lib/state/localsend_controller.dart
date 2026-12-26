@@ -128,19 +128,25 @@ class LocalSendController extends ChangeNotifier {
   Map<String, dynamic> sendFiles(String peer, List<String> paths) {
     final backend = _backend;
     if (backend == null) return {'ok': false, 'error': 'not running'};
-    return backend.send(peer, paths);
+    final result = backend.send(peer, paths);
+    if (result['ok'] == true) _poll();
+    return result;
   }
 
   Map<String, dynamic> respond(String requestId, bool accept) {
     final backend = _backend;
     if (backend == null) return {'ok': false, 'error': 'not running'};
-    return backend.respond(requestId, accept);
+    final result = backend.respond(requestId, accept);
+    if (result['ok'] == true) _poll();
+    return result;
   }
 
   Map<String, dynamic> cancel(String id) {
     final backend = _backend;
     if (backend == null) return {'ok': false, 'error': 'not running'};
-    return backend.cancel(id);
+    final result = backend.cancel(id);
+    if (result['ok'] == true) _poll();
+    return result;
   }
 
   Map<String, dynamic> addPeer(String address, {int? port}) {

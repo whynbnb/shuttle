@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,6 +118,23 @@ pub async fn run_discovery(
                 // LocalSend v2.2 requires an HTTP register request to the
                 // announcing device as the primary response. Older versions
                 // also accept the UDP reply, used here as a fallback.
+                let key = format!("{}:{}", src.ip(), info.port);
+                let now = now_ms();
+                let should_register = {
+                    let mut st = lock_state(&state);
+                    let recent = st
+                        .discovery_seen
+                        .get(&key)
+                        .map(|t| now.saturating_sub(*t) < 1000)
+                        .unwrap_or(false);
+                    if !recent {
+                        st.discovery_seen.insert(key, now);
+                    }
+                    !recent
+                };
+                if !should_register {
+                    continue;
+                }
                 let state_task = state.clone();
                 let socket_task = socket.clone();
                 let host = src.ip().to_string();
@@ -161,13 +178,16 @@ pub async fn run_maintenance(
             let mut st = lock_state(&state);
             st.peers
                 .retain(|_, p| p.manual || now.saturating_sub(p.last_seen_ms) <= 60_000);
+            st.discovery_seen
+                .retain(|_, t| now.saturating_sub(*t) <= 60_000);
             for (sid, session) in st.sessions.iter() {
-                if now.saturating_sub(session.created_ms) > 10 * 60_000 {
+                let active = session.files.values().any(|f| f.status == "active");
+                if !active && now.saturating_sub(session.created_ms) > 10 * 60_000 {
                     expired_sessions.push(sid.clone());
                 }
             }
             if let Some(pending) = &st.pending {
-                if now.saturating_sub(pending.created_ms) > 10 * 60_000 {
+                if now.saturating_sub(pending.created_ms) > 120_000 {
                     expired_sessions.push(pending.request_id.clone());
                 }
             }
@@ -194,7 +214,13 @@ async fn tls_connect(
     identity: &Identity,
     expected_fingerprint: Option<&str>,
 ) -> Result<(TlsStream<TcpStream>, Option<String>), String> {
-    let tcp = tokio::time::timeout(Duration::from_secs(6), TcpStream::connect((host, port)))
+    let connect = async {
+        match host.parse::<IpAddr>() {
+            Ok(ip) => TcpStream::connect(SocketAddr::new(ip, port)).await,
+            Err(_) => TcpStream::connect((host, port)).await,
+        }
+    };
+    let tcp = tokio::time::timeout(Duration::from_secs(6), connect)
         .await
         .map_err(|_| "connection timed out".to_string())?
         .map_err(|e| format!("connection failed: {}", e))?;
@@ -228,9 +254,12 @@ async fn read_more<R: AsyncRead + Unpin>(
     Ok(n)
 }
 
+const MAX_RESPONSE_BODY: usize = 16 * 1024 * 1024;
+
 async fn read_http_response<R: AsyncRead + Unpin>(
     stream: &mut R,
     peer_fingerprint: Option<String>,
+    max_body: usize,
 ) -> Result<HttpResponse, String> {
     let mut raw = Vec::with_capacity(2048);
     let mut tmp = [0u8; 8192];
@@ -288,6 +317,9 @@ async fn read_http_response<R: AsyncRead + Unpin>(
             if size == 0 {
                 break;
             }
+            if size > max_body || out.len().saturating_add(size) > max_body {
+                return Err("response body too large".to_string());
+            }
             while rest.len() < size + 2 {
                 let n = read_more(stream, &mut rest, &mut tmp).await?;
                 if n == 0 {
@@ -299,6 +331,9 @@ async fn read_http_response<R: AsyncRead + Unpin>(
         }
         out
     } else if let Some(len) = content_length {
+        if len > max_body {
+            return Err("response body too large".to_string());
+        }
         while rest.len() < len {
             let n = read_more(stream, &mut rest, &mut tmp).await?;
             if n == 0 {
@@ -312,6 +347,9 @@ async fn read_http_response<R: AsyncRead + Unpin>(
             let n = read_more(stream, &mut rest, &mut tmp).await?;
             if n == 0 {
                 break;
+            }
+            if rest.len() > max_body {
+                return Err("response body too large".to_string());
             }
         }
         rest
@@ -361,7 +399,7 @@ pub async fn http_request(
         .flush()
         .await
         .map_err(|e| format!("flush failed: {}", e))?;
-    read_http_response(&mut stream, peer_fingerprint).await
+    read_http_response(&mut stream, peer_fingerprint, MAX_RESPONSE_BODY).await
 }
 
 async fn upload_file_stream(
@@ -397,31 +435,42 @@ async fn upload_file_stream(
 
     let mut buf = vec![0u8; 1024 * 1024];
     let mut sent: u64 = 0;
+    let mut remaining = size;
     let mut last_update = 0u64;
-    loop {
+    while remaining > 0 {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled".to_string());
         }
+        let want = remaining.min(buf.len() as u64) as usize;
         let n = file
-            .read(&mut buf)
+            .read(&mut buf[..want])
             .await
             .map_err(|e| format!("read file failed: {}", e))?;
         if n == 0 {
-            break;
+            return Err("file changed while sending".to_string());
         }
         stream
             .write_all(&buf[..n])
             .await
             .map_err(|e| format!("upload failed: {}", e))?;
         sent += n as u64;
+        remaining -= n as u64;
         update_transfer_progress(state, transfer_id, sent, &mut last_update, false);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err("cancelled".to_string());
     }
     stream
         .flush()
         .await
         .map_err(|e| format!("upload flush failed: {}", e))?;
     update_transfer_progress(state, transfer_id, sent, &mut last_update, true);
-    read_http_response(&mut stream, peer_fingerprint).await
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        read_http_response(&mut stream, peer_fingerprint, 1024 * 1024),
+    )
+    .await
+    .map_err(|_| "upload response timed out".to_string())?
 }
 
 // ---------------------------------------------------------------------------
@@ -456,16 +505,20 @@ pub async fn register_peer(
         (st.info.clone(), st.identity.clone())
     };
     let body = serde_json::to_vec(&info).map_err(|e| format!("encode error: {}", e))?;
-    let resp = http_request(
-        host,
-        port,
-        "POST",
-        "/api/localsend/v2/register",
-        Some(&body),
-        &identity,
-        None,
+    let resp = tokio::time::timeout(
+        Duration::from_secs(12),
+        http_request(
+            host,
+            port,
+            "POST",
+            "/api/localsend/v2/register",
+            Some(&body),
+            &identity,
+            None,
+        ),
     )
-    .await?;
+    .await
+    .map_err(|_| "register timed out".to_string())??;
     if resp.status != 200 {
         return Err(format!("HTTP {}", resp.status));
     }
@@ -618,6 +671,12 @@ pub async fn send_batch(
     let resp = tokio::select! {
         _ = wait_cancel => {
             mark_cancelled(&state, &transfer_ids);
+            let peer_cancel = peer.clone();
+            let identity_cancel = identity.clone();
+            let expected_cancel = expected.clone();
+            tokio::spawn(async move {
+                let _ = cancel_pending_remote(&peer_cancel, identity_cancel, expected_cancel).await;
+            });
             return;
         }
         result = tokio::time::timeout(Duration::from_secs(120), &mut request_fut) => result,
@@ -678,23 +737,38 @@ pub async fn send_batch(
             return;
         }
     };
-    let session_id = parsed.session_id;
-    if files.iter().any(|f| !parsed.files.contains_key(&f.file_id)) {
+    let session_id = parsed.session_id.trim().to_string();
+    if session_id.is_empty() {
         mark_failed(&state, &transfer_ids, "invalid response");
         return;
     }
-    for f in &files {
-        update_transfer(&state, &f.transfer_id, |t| {
-            if t.status == "waiting" {
-                t.status = "active".to_string();
-            }
-            t.session_id = Some(session_id.clone());
-            t.file_id = Some(f.file_id.clone());
-        });
+    let mut accepted = Vec::new();
+    for f in files {
+        if parsed.files.contains_key(&f.file_id) {
+            update_transfer(&state, &f.transfer_id, |t| {
+                if t.status == "waiting" {
+                    t.status = "active".to_string();
+                }
+                t.session_id = Some(session_id.clone());
+                t.file_id = Some(f.file_id.clone());
+            });
+            accepted.push(f);
+        } else {
+            update_transfer(&state, &f.transfer_id, |t| {
+                if t.status == "waiting" {
+                    t.status = "failed".to_string();
+                    t.error = Some("declined".to_string());
+                    t.updated_ms = now_ms();
+                }
+            });
+        }
     }
     let _ = batch_id;
+    if accepted.is_empty() {
+        return;
+    }
 
-    let mut queue = files.into_iter();
+    let mut queue = accepted.into_iter();
     let mut set: JoinSet<()> = JoinSet::new();
     loop {
         while set.len() < 4 {
@@ -744,12 +818,18 @@ pub async fn send_batch(
                         });
                     }
                     Ok(resp) => {
+                        let error = match resp.status {
+                            403 => "rejected".to_string(),
+                            409 => "busy".to_string(),
+                            422 => "checksum mismatch".to_string(),
+                            other => format!("HTTP {}", other),
+                        };
                         update_transfer(&state, &f.transfer_id, |t| {
                             if t.cancel.load(Ordering::Acquire) {
                                 t.status = "cancelled".to_string();
                             } else {
                                 t.status = "failed".to_string();
-                                t.error = Some(format!("HTTP {}", resp.status));
+                                t.error = Some(error.clone());
                             }
                             t.updated_ms = now_ms();
                         });
@@ -777,25 +857,55 @@ pub async fn send_batch(
     }
 }
 
+async fn cancel_request(
+    peer: &PeerEntry,
+    session_id: Option<&str>,
+    identity: &Identity,
+    expected_fingerprint: Option<&str>,
+) -> Result<(), String> {
+    let path = match session_id {
+        Some(session_id) => format!(
+            "/api/localsend/v2/cancel?sessionId={}",
+            percent_encode(session_id)
+        ),
+        None => "/api/localsend/v2/cancel".to_string(),
+    };
+    let _ = tokio::time::timeout(
+        Duration::from_secs(8),
+        http_request(
+            &peer.address,
+            peer.port,
+            "POST",
+            &path,
+            None,
+            identity,
+            expected_fingerprint,
+        ),
+    )
+    .await
+    .map_err(|_| "cancel timed out".to_string())??;
+    Ok(())
+}
+
 pub async fn cancel_remote(
     peer: &PeerEntry,
     session_id: &str,
     identity: Arc<Identity>,
     expected_fingerprint: Option<String>,
 ) -> Result<(), String> {
-    let path = format!(
-        "/api/localsend/v2/cancel?sessionId={}",
-        percent_encode(session_id)
-    );
-    let _ = http_request(
-        &peer.address,
-        peer.port,
-        "POST",
-        &path,
-        None,
+    cancel_request(
+        peer,
+        Some(session_id),
         &identity,
         expected_fingerprint.as_deref(),
     )
-    .await?;
-    Ok(())
+    .await
+}
+
+pub async fn cancel_pending_remote(
+    peer: &PeerEntry,
+    identity: Arc<Identity>,
+    expected_fingerprint: Option<String>,
+) -> Result<(), String> {
+    cancel_request(peer, None, &identity, expected_fingerprint.as_deref()).await
 }

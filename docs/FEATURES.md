@@ -114,8 +114,8 @@ See also: [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) ·
     `POST /api/localsend/v2/prepare-upload`, `POST /api/localsend/v2/upload`
     and `POST /api/localsend/v2/cancel`;
   - parallel uploads (up to 4 files at once) with 1 MiB streaming buffers,
-    accept/decline prompt for incoming requests, manual add-by-address and
-    safe unique file names.
+    accept/decline prompt for incoming requests, optional SHA-256 checksum
+    verification, manual add-by-address and safe unique file names.
 - **Scope:** only basic file transfer is implemented in this isolated mode
   (no chats, folders, PIN, download API or WebRTC). If the official LocalSend
   app is already using port `53317` on the same device, opening this page shows

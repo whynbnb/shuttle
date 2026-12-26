@@ -23,6 +23,35 @@ fn default_protocol() -> String {
     "https".to_string()
 }
 
+/// LocalSend uses the uppercase hex SHA-256 of the DER certificate as the
+/// fingerprint. Canonicalize hex fingerprints to uppercase so peers discovered
+/// through different paths (announcement, register, certificate) deduplicate.
+pub fn canonical_fingerprint(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return trimmed.to_ascii_uppercase();
+    }
+    truncate_chars(trimmed, 256)
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    s.chars().take(max_chars).collect()
+}
+
+fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// Device information exchanged by LocalSend v2 (discovery, register and
 /// prepare-upload). Field names follow the LocalSend camelCase JSON format.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -66,16 +95,17 @@ impl Default for DeviceInfo {
 
 impl DeviceInfo {
     pub fn normalized(mut self) -> Self {
-        self.alias = self.alias.trim().to_string();
+        self.alias = truncate_chars(self.alias.trim(), 128);
         if self.alias.is_empty() {
             self.alias = "LocalSend".to_string();
         }
         self.version = if self.version.trim().is_empty() {
             PROTOCOL_VERSION.to_string()
         } else {
-            self.version.trim().to_string()
+            truncate_chars(self.version.trim(), 32)
         };
-        self.device_model = self.device_model.trim().to_string();
+        self.device_model = truncate_chars(self.device_model.trim(), 128);
+        self.fingerprint = canonical_fingerprint(&self.fingerprint);
         self.device_type = match self.device_type.trim().to_ascii_lowercase().as_str() {
             "mobile" => "mobile".to_string(),
             "headless" => "headless".to_string(),
@@ -281,22 +311,31 @@ pub fn sanitize_file_name(raw: &str) -> String {
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return "file".to_string();
     }
-    if trimmed.chars().count() <= 180 {
+    // Limit by UTF-8 bytes, not characters: filesystems cap names around 255
+    // bytes and multi-byte names could otherwise exceed NAME_MAX.
+    const MAX_BYTES: usize = 180;
+    if trimmed.len() <= MAX_BYTES {
         return trimmed.to_string();
     }
-    // Keep the extension when truncating very long names.
     let path = Path::new(trimmed);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .filter(|e| !e.is_empty() && e.len() <= 16);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(trimmed);
-    let mut out: String = stem.chars().take(160).collect();
-    if let Some(ext) = ext {
-        out.push('.');
-        out.push_str(ext);
-    }
-    if out.trim().is_empty() {
+    let mut out = if let Some(ext) = ext {
+        let stem_limit = MAX_BYTES.saturating_sub(ext.len() + 1);
+        let stem = truncate_bytes(stem, stem_limit).trim_end_matches([' ', '.']);
+        if stem.is_empty() {
+            truncate_bytes(trimmed, MAX_BYTES).to_string()
+        } else {
+            format!("{}.{}", stem, ext)
+        }
+    } else {
+        truncate_bytes(trimmed, MAX_BYTES).to_string()
+    };
+    out = out.trim().trim_end_matches([' ', '.']).to_string();
+    if out.is_empty() || out == "." || out == ".." {
         "file".to_string()
     } else {
         out
